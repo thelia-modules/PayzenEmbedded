@@ -42,6 +42,24 @@ CREATE TABLE `payzen_embedded_stored_method_contract`
 ) ENGINE=InnoDB;
 
 -- ---------------------------------------------------------------------
+-- payzen_embedded_category_product_type
+-- ---------------------------------------------------------------------
+
+DROP TABLE IF EXISTS `payzen_embedded_category_product_type`;
+
+CREATE TABLE `payzen_embedded_category_product_type`
+(
+    `category_id` INTEGER NOT NULL,
+    `product_type` VARCHAR(32) NOT NULL,
+    PRIMARY KEY (`category_id`),
+    CONSTRAINT `fk_payzen_embedded_category_product_type_category`
+        FOREIGN KEY (`category_id`)
+        REFERENCES `category` (`id`)
+        ON UPDATE RESTRICT
+        ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ---------------------------------------------------------------------
 -- payzen_embedded_transaction_history
 -- ---------------------------------------------------------------------
 
