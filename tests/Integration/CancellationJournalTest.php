@@ -124,7 +124,7 @@ final class CancellationJournalTest extends ActionIntegrationTestCase
         $process = new \ReflectionMethod(LyraTransactionRefundWrapper::class, 'processCancelOrRefundResponse');
 
         try {
-            $outcome = $process->invoke($wrapper, $order, ['status' => 'SUCCESS', 'answer' => [
+            $record = $process->invoke($wrapper, $order, ['status' => 'SUCCESS', 'answer' => [
                 'uuid' => 'credit-'.$order->getId(),
                 'status' => 'PAID',
                 'operationType' => 'CREDIT',
@@ -137,7 +137,7 @@ final class CancellationJournalTest extends ActionIntegrationTestCase
             $dispatcher->removeListener(PayzenEmbedded::TRANSACTION_REPORTED_EVENT, $busy);
         }
 
-        self::assertSame(RefundOutcome::PartiallyRefunded, $outcome);
+        self::assertSame(RefundOutcome::PartiallyRefunded, $record->outcome);
     }
 
     public function testACancellationReadOnARefreshIsWrittenBeforeTheOrderIsCancelled(): void
@@ -194,6 +194,7 @@ final class CancellationJournalTest extends ActionIntegrationTestCase
         $voids = OrderPaymentTransactionQuery::create()->filterByOrderId((int) $order->getId())->filterByType(PaymentTransactionType::VOID->value)->find();
         self::assertCount(1, $voids, 'The release is written once, from the platform\'s word.');
         self::assertTrue($voids[0]->isSucceeded());
+        self::assertSame(0, OrderPaymentTransactionQuery::create()->filterByOrderId((int) $order->getId())->filterByType(PaymentTransactionType::REFUND->value)->count(), 'Nothing was taken: a release is no refund.');
 
         $order->reload();
         self::assertSame(OrderStatus::CODE_CANCELED, (string) $order->getOrderStatus()->getCode());

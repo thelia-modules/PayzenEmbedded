@@ -42,6 +42,7 @@ use Thelia\Controller\Admin\BaseAdminController;
 use Thelia\Core\Security\AccessManager;
 use Thelia\Core\Security\Resource\AdminResources;
 use Thelia\Core\Translation\Translator;
+use Thelia\Domain\Payment\Exception\PaymentJournalBusyException;
 use Thelia\Form\Exception\FormValidationException;
 use Thelia\Model\OrderQuery;
 use Thelia\Tools\URL;
@@ -169,11 +170,16 @@ class OrderEditController extends BaseAdminController
             return $response;
         }
 
+        // An order out of the administrator's sale units answers 404 before any right of its own.
         $this->assertReaches($orderReach, $orderId);
 
-        // Cancelling an authorization releases what Thelia's journal holds: its capture right.
-        if (PayzenEmbedded::givingBackReleasesTheAuthorization($orderReach->orderOf($orderId))
-            && null !== $response = $this->checkAuth(AdminResources::ORDER_PAYMENT_CAPTURE, [], AccessManager::CREATE)) {
+        // Cancelling an authorization gives nothing back, it releases what Thelia's journal holds:
+        // the capture right of the core. Any other request gives money back: its refund right.
+        $right = PayzenEmbedded::givingBackReleasesTheAuthorization($orderReach->orderOf($orderId))
+            ? AdminResources::ORDER_PAYMENT_CAPTURE
+            : AdminResources::ORDER_PAYMENT_REFUND;
+
+        if (null !== $response = $this->checkAuth($right, [], AccessManager::CREATE)) {
             return $response;
         }
 
@@ -395,6 +401,8 @@ class OrderEditController extends BaseAdminController
             $errorMsg = $this->createStandardFormValidationErrorMessage($ex);
         } catch (TheliaProcessException $ex) {
             $errorMsg = mb_substr($ex->getMessage(), 0, 500);
+        } catch (PaymentJournalBusyException $ex) {
+            $errorMsg = $translator->trans('The payment journal of this order is being written by another operation: refresh the history again in a moment.', [], PayzenEmbedded::DOMAIN_NAME);
         } catch (\Exception $ex) {
             Tlog::getInstance()->addError(sprintf('PayZen transaction refresh of order %d failed: %s', $orderId, $ex->getMessage()));
             $errorMsg = $translator->trans('The transaction could not be read from PayZen, see the logs.', [], PayzenEmbedded::DOMAIN_NAME);
