@@ -28,7 +28,7 @@
         </foreign-key>
     </table>
 
-    <!-- The type of product Oney asks for on each line of the cart, set by category since 3.9.0. A category with no row
+    <!-- The type of product Oney asks for on each line of the cart, set by category since 3.10.0. A category with no row
          takes the type of its parent category, then the default type of the module configuration. -->
     <table name="payzen_embedded_category_product_type" namespace="PayzenEmbedded\Model">
         <column name="category_id" type="INTEGER" required="true" primaryKey="true" />
