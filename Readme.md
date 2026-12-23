@@ -65,7 +65,7 @@ client :
 |---|---|
 | Facturation | Nom, prénom, adresse, téléphones, société et langue de l'adresse de facturation |
 | Livraison | Nom, prénom, adresse et téléphone de l'adresse de livraison, mode et délai de livraison |
-| Panier | Libellé, référence, quantité, prix unitaire TTC et type de chaque ligne |
+| Panier | Libellé, référence, quantité, prix unitaire TTC et type de chaque ligne, puis les frais de port. Une quantité à virgule part comme un seul article, au prix de la ligne |
 
 - Le numéro de rue est séparé de la première ligne d'adresse quand elle commence par un nombre.
 - Une adresse de facturation qui porte une société est transmise comme une entreprise, avec sa raison sociale.
@@ -376,7 +376,7 @@ customer:
 |---|---|
 | Invoice | Name, address, phone numbers, company and language of the invoice address |
 | Delivery | Name, address and phone number of the delivery address, delivery method and speed |
-| Cart | Label, reference, quantity, unit price with taxes and type of each line |
+| Cart | Label, reference, quantity, unit price with taxes and type of each line, then the postage. A decimal quantity is sent as one item, at the price of the line |
 
 - The street number is taken out of the first address line when the line starts with a number.
 - An invoice address that names a company is sent as a company, with its legal name.

@@ -38,7 +38,7 @@ final readonly class OneyPaymentDetails
     ];
 
     /**
-     * @return array{billingDetails: array<string, string>, shippingDetails: array<string, string>, shoppingCart: array{cartItemInfo: list<array<string, int|string>>}}
+     * @return array{billingDetails: array<string, string>, shippingDetails: array<string, string>, shoppingCart: array{shippingAmount: int, cartItemInfo: list<array<string, int|string>>}}
      */
     public static function ofOrder(Order $order): array
     {
@@ -72,6 +72,7 @@ final readonly class OneyPaymentDetails
             'billingDetails' => self::filled($billingDetails),
             'shippingDetails' => self::filled($shippingDetails),
             'shoppingCart' => [
+                'shippingAmount' => RefundAmount::fromMajor((float) $order->getPostage(), $currencyCode),
                 'cartItemInfo' => array_map(
                     static fn (OrderProduct $line): array => self::lineOf($line, $currencyCode),
                     array_values(iterator_to_array($order->getOrderProducts()))
@@ -118,11 +119,18 @@ final readonly class OneyPaymentDetails
             $unitPrice += (float) ($onPromo ? $tax->getPromoAmount() : $tax->getAmount());
         }
 
+        $quantity = (float) $line->getQuantity();
+
+        // The platform counts whole items: 0.5 kg is one item at the price of the line, not one kilo.
+        if ($quantity <= 0.0 || floor($quantity) !== $quantity) {
+            $unitPrice *= $quantity;
+            $quantity = 1;
+        }
+
         return self::filled([
             'productLabel' => mb_substr(trim((string) $line->getTitle()), 0, 255),
             'productRef' => mb_substr(trim((string) $line->getProductRef()), 0, 64),
-            // What is sold by weight is one item of the cart.
-            'productQty' => max(1, (int) round((float) $line->getQuantity())),
+            'productQty' => (int) $quantity,
             'productAmount' => RefundAmount::fromMajor($unitPrice, $currencyCode),
             'productType' => (string) CategoryProductTypes::ofProductRef((string) $line->getProductRef()),
         ]);

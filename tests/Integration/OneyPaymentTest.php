@@ -96,6 +96,29 @@ final class OneyPaymentTest extends PayzenIntegrationTestCase
         ]], $sent['shoppingCart']['cartItemInfo'], 'A product the shop does not hold takes the default type.');
     }
 
+    public function testALineSoldByWeightIsOneItemAtThePriceOfTheLine(): void
+    {
+        $this->offerOney();
+        $order = $this->payzenOrder($this->customer());
+        foreach (['0.5', '2.4', '3'] as $quantity) {
+            $line = $this->factory->orderProduct($order, ['price' => '20.000000', 'promoPrice' => '20.000000']);
+            $line->setQuantity((float) $quantity)->save($this->getPropelConnection());
+        }
+
+        $lines = $this->requestFor($order)['customer']['shoppingCart']['cartItemInfo'];
+
+        self::assertSame([[1, 1000], [1, 4800], [3, 2000]], array_map(static fn (array $line): array => [$line['productQty'], $line['productAmount']], $lines));
+    }
+
+    public function testThePostageIsSentNextToTheLines(): void
+    {
+        $this->offerOney();
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $order->setPostage('5.900000')->save($this->getPropelConnection());
+
+        self::assertSame(590, $this->requestFor($order)['customer']['shoppingCart']['shippingAmount']);
+    }
+
     public function testACompanyIsInvoicedUnderItsLegalName(): void
     {
         $this->offerOney();
