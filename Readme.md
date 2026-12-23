@@ -38,6 +38,54 @@ est relue à chaque affichage de la page de configuration.
   et serve le fichier de validation Apple sous `.well-known/apple-developer-merchantid-domain-association`,
   en HTTPS et sans authentification. En mode test, Apple Pay s'affiche depuis n'importe quel navigateur.
 
+## Paiement en plusieurs fois : Oney
+
+Le module propose les paiements Oney de votre contrat PayZen : en 3 ou 4 fois (`ONEY_3X_4X`), en 10 ou 12 fois
+(`ONEY_10X_12X`) et le paiement différé (`ONEY_PAYLATER`). Oney accepte les paiements en euros d'acheteurs
+particuliers résidant en France métropolitaine.
+
+Oney ne s'affiche que dans le SmartForm, et seulement pour un paiement créé avec le détail de la commande. Pour
+le proposer :
+
+1. Choisir le formulaire **SmartForm** dans la configuration du module.
+2. Cocher **Proposer le paiement en plusieurs fois Oney**.
+3. Choisir le **type des produits vendus**, parmi les seize types que la plateforme connaît.
+4. Enregistrer. Un tableau **Oney : type de produit par catégorie** apparaît alors sous le formulaire, pour les
+   boutiques qui vendent des produits de plusieurs types.
+
+Un produit prend le type de sa catégorie par défaut. Une catégorie sans type prend celui de sa catégorie parente,
+et une catégorie de premier niveau le type choisi à l'étape 3.
+
+### Ce qui est transmis à PayZen
+
+Quand Oney est proposé, chaque paiement par le SmartForm transmet, en plus de l'e-mail et de la référence du
+client :
+
+| Donnée | Source dans la commande |
+|---|---|
+| Facturation | Nom, prénom, adresse, téléphones, société et langue de l'adresse de facturation |
+| Livraison | Nom, prénom, adresse et téléphone de l'adresse de livraison, mode et délai de livraison |
+| Panier | Libellé, référence, quantité, prix unitaire TTC et type de chaque ligne, puis les frais de port. Une quantité à virgule part comme un seul article, au prix de la ligne |
+
+- Le numéro de rue est séparé de la première ligne d'adresse quand elle commence par un nombre.
+- Une adresse de facturation qui porte une société est transmise comme une entreprise, avec sa raison sociale.
+- Le mode de livraison vient du module de livraison de la commande : transporteur, point relais ou retrait en
+  magasin. Le délai transmis est toujours `STANDARD`.
+- Le téléphone du destinataire est celui de l'adresse de livraison, à défaut celui de la facturation.
+
+Une boutique qui ne coche pas la case, qui utilise le formulaire carte bancaire ou qui a décoché les trois moyens
+Oney ne transmet rien de plus qu'avant. Il en va de même quand l'acheteur paie avec une carte enregistrée.
+
+### Prérequis
+
+- Un contrat Oney, et l'option Oney activée sur votre boutique PayZen avec son code d'option commerciale (OPC).
+  Sans OPC sur le contrat, la plateforme ne propose pas Oney dans le SmartForm.
+- Les règles de notification « à la fin du paiement » et « sur modification par batch » actives dans le Back
+  Office PayZen. Oney peut répondre après coup : la commande reste alors en attente, et c'est la seconde
+  notification qui la fait passer en payée ou l'annule.
+- Un délai de remise de 5 jours au plus : Oney n'accepte pas davantage.
+- Un téléphone sur les adresses des clients. Oney l'exige, et la boutique ne le rend pas obligatoire par défaut.
+
 ## Paiement en 1-clic
 
 Le module supporte le paiement en un clic (ou paiement par alias / token). Cette option reste compatible avec
@@ -301,6 +349,53 @@ Payment is made via the PayZen credit card information form which is integrated 
 Your customers do not leave the site to pay their purchases.
 The entry form is fully managed by PayZen, the credit card data is not stored or manipulated
 by the module. PCI-DSS certification is not required.
+
+## Payment in instalments: Oney
+
+The module offers the Oney payments of your PayZen contract: in 3 or 4 instalments (`ONEY_3X_4X`), in 10 or 12
+(`ONEY_10X_12X`) and the payment later (`ONEY_PAYLATER`). Oney takes payments in euros from private customers
+living in metropolitan France.
+
+Oney only shows in the SmartForm, and only for a payment created with the details of the order. To offer it:
+
+1. Choose the **SmartForm** in the module configuration.
+2. Check **Offer the Oney payments in instalments**.
+3. Choose the **type of the products sold**, among the sixteen types the platform knows.
+4. Save. A table **Oney: type of product per category** then shows under the form, for the shops that sell
+   products of several types.
+
+A product takes the type of its default category. A category with no type takes the one of the category above
+it, and a top category the type chosen in step 3.
+
+### What is sent to PayZen
+
+When Oney is offered, each payment through the SmartForm sends, next to the e-mail and the reference of the
+customer:
+
+| Data | Where it is read on the order |
+|---|---|
+| Invoice | Name, address, phone numbers, company and language of the invoice address |
+| Delivery | Name, address and phone number of the delivery address, delivery method and speed |
+| Cart | Label, reference, quantity, unit price with taxes and type of each line, then the postage. A decimal quantity is sent as one item, at the price of the line |
+
+- The street number is taken out of the first address line when the line starts with a number.
+- An invoice address that names a company is sent as a company, with its legal name.
+- The delivery method comes from the delivery module of the order: carrier, pickup point or collection in the
+  shop. The speed sent is always `STANDARD`.
+- The phone number of the recipient is the one of the delivery address, or else the one of the invoice.
+
+A shop that leaves the box unchecked, uses the card form or switched the three Oney methods off sends nothing
+more than before. The same goes when the customer pays with a stored card.
+
+### Requirements
+
+- An Oney contract, and the Oney option activated on your PayZen shop with its commercial option code (OPC).
+  Without an OPC on the contract, the platform does not offer Oney in the SmartForm.
+- The notification rules "at the end of the payment" and "on a modification by batch" active in the PayZen Back
+  Office. Oney may answer later: the order then stays pending, and the second notification is the one that
+  marks it paid or cancels it.
+- A capture delay of 5 days at most: Oney accepts no more.
+- A phone number on the addresses of the customers. Oney requires it, and the shop does not by default.
 
 ## One-click payment
 

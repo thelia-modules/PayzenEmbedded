@@ -19,8 +19,10 @@ use Symfony\Component\Form\Extension\Core\Type\ChoiceType;
 use Symfony\Component\Form\Extension\Core\Type\NumberType;
 use Symfony\Component\Form\Extension\Core\Type\TextareaType;
 use Symfony\Component\Form\Extension\Core\Type\TextType;
+use Symfony\Component\Validator\Constraints\Callback;
 use Symfony\Component\Validator\Constraints\GreaterThanOrEqual;
 use Symfony\Component\Validator\Constraints\NotBlank;
+use Symfony\Component\Validator\Context\ExecutionContextInterface;
 use Thelia\Form\BaseForm;
 
 /**
@@ -30,6 +32,8 @@ use Thelia\Form\BaseForm;
  */
 class ConfigurationForm extends BaseForm
 {
+    use OneyProductTypeChoices;
+
     protected function buildForm()
     {
         $this->formBuilder
@@ -239,6 +243,33 @@ class ConfigurationForm extends BaseForm
                 )
             )
             ->add(
+                'oney_enabled',
+                CheckboxType::class,
+                array(
+                    'required' => false,
+                    'label' => $this->trans('Offer the Oney payments in instalments'),
+                    'data' => boolval(PayzenEmbedded::getConfigValue('oney_enabled', false)),
+                    'label_attr' => array(
+                        'help' => $this->trans('Oney has to be activated on your PayZen contract, with its commercial option code. If this box is checked, the invoice and delivery addresses of the customer, their phone number and the cart are sent to PayZen with each payment: Oney is not offered without them.')
+                    )
+                )
+            )
+            ->add(
+                'oney_default_product_type',
+                ChoiceType::class,
+                array(
+                    'required' => false,
+                    'choices' => $this->productTypeChoices(),
+                    'placeholder' => $this->trans('Choose a type of product'),
+                    'label' => $this->trans('Type of the products sold, for Oney'),
+                    'data' => PayzenEmbedded::getConfigValue('oney_default_product_type', null) ?: null,
+                    'constraints' => array(new Callback($this->requireProductTypeWithOney(...))),
+                    'label_attr' => array(
+                        'help' => $this->trans('Oney asks for the type of each product of the cart. This one is sent for every product whose category was given no type of its own, see below.')
+                    )
+                )
+            )
+            ->add(
                 'excluded_payment_methods',
                 ChoiceType::class,
                 array(
@@ -396,6 +427,19 @@ class ConfigurationForm extends BaseForm
         $this->addPaymentMethodsTransformer();
     }
 
+    /**
+     * Oney is offered with the type of every product, or not offered: a shop that checks the box
+     * names the type its products have by default.
+     */
+    public function requireProductTypeWithOney(mixed $productType, ExecutionContextInterface $context): void
+    {
+        $data = $context->getRoot()->getData();
+
+        if (\is_array($data) && !empty($data['oney_enabled']) && empty($productType)) {
+            $context->addViolation($this->trans('Choose the type of the products sold: Oney is not offered without it.'));
+        }
+    }
+
     protected function addPaymentMethodsTransformer(): void
     {
         // The checkboxes read as "offered to your customers", while the configuration stores the
@@ -424,6 +468,9 @@ class ConfigurationForm extends BaseForm
             'APPLE_PAY' => $this->trans('Apple Pay'),
             'GOOGLE_PAY' => $this->trans('Google Pay'),
             'PAYPAL' => $this->trans('PayPal'),
+            'ONEY_3X_4X' => $this->trans('Oney, in 3 or 4 instalments'),
+            'ONEY_10X_12X' => $this->trans('Oney, in 10 or 12 instalments'),
+            'ONEY_PAYLATER' => $this->trans('Oney, pay later'),
         ];
 
         $choices = [];

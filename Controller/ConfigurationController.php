@@ -19,8 +19,10 @@
 namespace PayzenEmbedded\Controller;
 
 use PayzenEmbedded\Form\ConfigurationForm;
+use PayzenEmbedded\Form\OneyCategoryProductTypeForm;
 use PayzenEmbedded\Form\SaleUnitConfigurationForm;
 use PayzenEmbedded\PayzenEmbedded;
+use PayzenEmbedded\Service\CategoryProductTypes;
 use PayzenEmbedded\Service\SaleUnitContractSettings;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Component\Routing\Attribute\Route;
@@ -150,5 +152,53 @@ class ConfigurationController extends BaseAdminController
         );
 
         return $this->generateRedirect(URL::getInstance()->absoluteUrl('/admin/module/PayzenEmbedded', $saleUnitId > 0 ? ['sale_unit_id' => $saleUnitId] : []));
+    }
+
+    /**
+     * The type of product Oney is told for the products of each category.
+     */
+    #[Route('/configure-oney-categories', name: 'configure_oney_categories', methods: 'POST')]
+    public function configureOneyCategories(Translator $translator)
+    {
+        if (null !== $response = $this->checkAuth(AdminResources::MODULE, 'PayzenEmbedded', AccessManager::UPDATE)) {
+            return $response;
+        }
+
+        $configurationForm = $this->createForm(OneyCategoryProductTypeForm::getName());
+        $ex = null;
+
+        try {
+            $types = [];
+
+            foreach ($this->validateForm($configurationForm, "POST")->getData() as $name => $productType) {
+                // The form carries its own fields too (the token, the URLs): only the categories are read.
+                if (1 === preg_match('/^' . OneyCategoryProductTypeForm::FIELD_PREFIX . '(\d+)$/', (string) $name, $category)) {
+                    $types[(int) $category[1]] = $productType;
+                }
+            }
+
+            CategoryProductTypes::apply($types);
+
+            $this->adminLogAppend(
+                "payzen-embedded.configuration.message",
+                AccessManager::UPDATE,
+                sprintf("PayzenEmbedded Oney product types of the categories updated")
+            );
+
+            return $this->generateRedirect(URL::getInstance()->absoluteUrl('/admin/module/PayzenEmbedded') . '#payzen-embedded-oney-categories');
+        } catch (FormValidationException $ex) {
+            $error_msg = $this->createStandardFormValidationErrorMessage($ex);
+        } catch (\Exception $ex) {
+            $error_msg = $ex->getMessage();
+        }
+
+        $this->setupFormErrorContext(
+            $translator->trans("PayzenEmbedded configuration", [], PayzenEmbedded::DOMAIN_NAME),
+            $error_msg,
+            $configurationForm,
+            $ex
+        );
+
+        return $this->generateRedirect(URL::getInstance()->absoluteUrl('/admin/module/PayzenEmbedded') . '#payzen-embedded-oney-categories');
     }
 }

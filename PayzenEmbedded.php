@@ -14,6 +14,7 @@ namespace PayzenEmbedded;
 
 use PayzenEmbedded\Command\CancelLegacyTokensCommand;
 use PayzenEmbedded\LyraClient\IncompleteSaleUnitContractException;
+use PayzenEmbedded\LyraClient\Oney;
 use PayzenEmbedded\LyraClient\PaymentContract;
 use PayzenEmbedded\LyraClient\TransactionHistoryReader;
 use PayzenEmbedded\LyraClient\TransactionOutcome;
@@ -449,6 +450,19 @@ class PayzenEmbedded extends AbstractPaymentModule implements BalanceChargingPay
     public static function isSmartFormEnabled(): bool
     {
         return self::FORM_TYPE_SMART_FORM === self::getConfigValue('form_type', self::FORM_TYPE_CARD);
+    }
+
+    /**
+     * Oney finances an order from the addresses of the customer, the cart and the delivery, which
+     * the payment then carries (see OneyPaymentDetails). Only a shop that says it offers Oney sends
+     * them, and only with the SmartForm, the one form that shows Oney: every other shop goes on
+     * sending the e-mail and the reference of the customer, and nothing else.
+     */
+    public static function isOneyOffered(): bool
+    {
+        return self::isSmartFormEnabled()
+            && (bool) self::getConfigValue('oney_enabled', false)
+            && [] !== array_diff(Oney::PAYMENT_METHODS, self::getExcludedPaymentMethods());
     }
 
     /**

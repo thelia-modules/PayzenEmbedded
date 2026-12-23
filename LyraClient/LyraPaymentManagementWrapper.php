@@ -260,6 +260,10 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
         // a customer who wants to pay with a new card is not sent the stored one.
         if (null !== $storedMethod) {
             $store['paymentMethodToken'] = (string) $storedMethod->getToken();
+        } elseif (PayzenEmbedded::isOneyOffered()) {
+            // Without them the platform leaves Oney out of the form. A form that opens on a stored
+            // card offers nothing else, and is sent nothing more.
+            $store['customer'] += OneyPaymentDetails::ofOrder($order);
         }
 
         return $this->post("V4/Charge/CreatePayment", $store);

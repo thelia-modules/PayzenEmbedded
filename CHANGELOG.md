@@ -1,3 +1,11 @@
+# 3.10.0
+
+- Oney payments in instalments (`ONEY_3X_4X`, `ONEY_10X_12X`, `ONEY_PAYLATER`) in the SmartForm. A shop that checks "Offer the Oney payments in instalments" sends PayZen what Oney requires with each payment created for the SmartForm (`Charge/CreatePayment`, `customer.billingDetails`, `customer.shippingDetails`, `customer.shoppingCart.cartItemInfo`): the invoice and delivery addresses, the phone numbers, the delivery method read from the delivery module of the order, and the cart line by line. Nothing more is sent by a shop that leaves the box unchecked, uses the card form, switched the three Oney methods off, or for a payment with a stored card.
+- New settings `oney_enabled` and `oney_default_product_type`. The box is refused without a default type of product.
+- The type of product Oney asks for is set by category, in a new table of the configuration page shown once Oney is offered: a product takes the type of its default category, a category with no type the one of the category above it, then the default type. New table `payzen_embedded_category_product_type` (`category_id` primary key, foreign key on delete cascade, `product_type`), created by the update.
+- The three Oney methods are named in the list of the payment methods of the contract.
+- Upgrade note: nothing changes for a shop that does not check the box. Oney needs its option and its commercial option code on the PayZen contract, the notification rule "on a modification by batch", and a capture delay of 5 days at most.
+
 # 3.9.0
 
 ## Authorize first, capture from Thelia

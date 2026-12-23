@@ -89,6 +89,8 @@
                     <div data-payzen-smart-form-only class="ps-3 border-start mb-2">
                         {{ ui.field(form.excluded_payment_methods, '') }}
                         {{ ui.check(form.smart_form_card_form_expanded) }}
+                        {{ ui.check(form.oney_enabled) }}
+                        {{ ui.field(form.oney_default_product_type, 'form-select form-select-sm') }}
                     </div>
 
                     {{ ui.check(form.allow_one_click_payments) }}
@@ -187,6 +189,52 @@
         {{ form_end(form) }}
     </div>
 </div>
+
+{# What Oney is told about the products: a type per category, the default type of step 1 for the rest. #}
+{% if oney_categories is not empty %}
+    <div class="card mb-3" id="payzen-embedded-oney-categories">
+        <div class="card-header py-2">
+            <h2 class="card-title h6 mb-0">{{ 'Oney: type of product per category'|trans({}, _d) }}</h2>
+        </div>
+
+        <div class="card-body py-3">
+            <p class="text-muted small">
+                {{ 'Oney asks for the type of each product of the cart. A product takes the type of its default category; a category left on "Same as the category above" takes the type of the category above it, and a top category the type chosen in step 1.'|trans({}, _d) }}
+            </p>
+
+            {{ form_start(oney_category_form, {'action': path('payzen_embedded_configure_oney_categories'), 'method': 'post'}) }}
+                {{ form_errors(oney_category_form) }}
+
+                <table class="table table-sm align-middle mb-0">
+                    <thead>
+                        <tr>
+                            <th scope="col">{{ 'Category'|trans({}, _d) }}</th>
+                            <th scope="col" class="w-50">{{ 'Type of product'|trans({}, _d) }}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for category in oney_categories %}
+                            {% set field = oney_category_form[oney_category_field_prefix ~ category.id] %}
+                            <tr>
+                                <td style="padding-left: {{ 0.5 + category.level * 1.5 }}rem">
+                                    <label class="mb-0" for="{{ field.vars.id }}">{{ category.title }}</label>
+                                </td>
+                                <td>
+                                    {{ form_widget(field, {attr: {class: 'form-select form-select-sm'}}) }}
+                                    {{ form_errors(field) }}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+
+                <div class="text-end mt-3">
+                    <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-save"></i> {{ 'Save'|trans({}, _d) }}</button>
+                </div>
+            {{ form_end(oney_category_form) }}
+        </div>
+    </div>
+{% endif %}
 
 {# A contract of its own for a sale unit. Shown only when the shop has sale units. The passwords and
    the keys are never put back in the page: the field is empty, and the guidance says whether one is set. #}

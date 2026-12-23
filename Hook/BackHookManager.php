@@ -17,6 +17,7 @@
 namespace PayzenEmbedded\Hook;
 
 use PayzenEmbedded\Form\ConfigurationForm;
+use PayzenEmbedded\Form\OneyCategoryProductTypeForm;
 use PayzenEmbedded\Form\SaleUnitConfigurationForm;
 use PayzenEmbedded\LyraClient\LyraPaymentMethodsWrapper;
 use PayzenEmbedded\Form\TransactionGetForm;
@@ -27,6 +28,7 @@ use PayzenEmbedded\LyraClient\TransactionHistoryReader;
 use PayzenEmbedded\Model\PayzenEmbeddedTransactionHistory;
 use PayzenEmbedded\Model\PayzenEmbeddedTransactionHistoryQuery;
 use PayzenEmbedded\PayzenEmbedded;
+use PayzenEmbedded\Service\CategoryProductTypes;
 use PayzenEmbedded\Service\OrderEditMessages;
 use PayzenEmbedded\Service\SaleUnitContractSettings;
 use Propel\Runtime\ActiveQuery\Criteria;
@@ -69,7 +71,7 @@ class BackHookManager extends BaseHook
         $availablePaymentMethods = PayzenEmbedded::getAvailablePaymentMethods();
 
         $event->add(
-            $this->render('payzen-embedded/module-configuration.html.twig', $this->saleUnitContractParameters() + [
+            $this->render('payzen-embedded/module-configuration.html.twig', $this->saleUnitContractParameters() + $this->oneyParameters() + [
                 'form' => $form->createView()->getView(),
                 'default_currency_symbol' => null !== $defaultCurrency ? $defaultCurrency->getSymbol() : '',
                 'payment_confirmation_message_id' => null !== $confirmationMessage ? $confirmationMessage->getId() : null,
@@ -114,6 +116,27 @@ class BackHookManager extends BaseHook
     }
 
     /**
+     * What the configuration page shows to give each category its type of product, once the shop
+     * says it offers Oney: until then the page is the one of a shop without Oney.
+     *
+     * @return array<string, mixed>
+     */
+    private function oneyParameters(): array
+    {
+        $request = $this->getRequest();
+
+        if (null === $request || !PayzenEmbedded::getConfigValue('oney_enabled', false)) {
+            return ['oney_categories' => []];
+        }
+
+        return [
+            'oney_categories' => CategoryProductTypes::tree($request->getLocale()),
+            'oney_category_form' => $this->formFactory->createForm(OneyCategoryProductTypeForm::getName())->createView()->getView(),
+            'oney_category_field_prefix' => OneyCategoryProductTypeForm::FIELD_PREFIX,
+        ];
+    }
+
+    /**
      * @return array<string, string>
      */
     private function getPaymentMethodLabels(): array
@@ -123,6 +146,9 @@ class BackHookManager extends BaseHook
             'APPLE_PAY' => $this->trans('Apple Pay', [], PayzenEmbedded::DOMAIN_NAME),
             'GOOGLE_PAY' => $this->trans('Google Pay', [], PayzenEmbedded::DOMAIN_NAME),
             'PAYPAL' => $this->trans('PayPal', [], PayzenEmbedded::DOMAIN_NAME),
+            'ONEY_3X_4X' => $this->trans('Oney, in 3 or 4 instalments', [], PayzenEmbedded::DOMAIN_NAME),
+            'ONEY_10X_12X' => $this->trans('Oney, in 10 or 12 instalments', [], PayzenEmbedded::DOMAIN_NAME),
+            'ONEY_PAYLATER' => $this->trans('Oney, pay later', [], PayzenEmbedded::DOMAIN_NAME),
         ];
     }
 
