@@ -204,6 +204,8 @@ hors limites ou un refus de la plateforme lève une `TheliaProcessException` ; u
 
 Le module passe la commande en « Remboursée » quand la plateforme a confirmé des remboursements qui couvrent le paiement, et en « Annulée » quand la transaction a été annulée avant sa remise en banque. Ces statuts ont l'effet que le cœur Thelia leur donne sur le stock : une commande payée qui passe en remboursée remet ses produits en stock, y compris quand ce sont des gestes commerciaux qui atteignent le total. Une commande dont un autre paiement est encore encaissé (paiement en double) n'est pas passée en remboursée.
 
+Limite : sur une commande payée deux fois, un remboursement partiel d'un des deux paiements n'est pas écrit au journal de paiement de Thelia. Il reste visible dans le Back Office PayZen.
+
 ### Verrou et instances multiples
 
 Un remboursement, une mise à jour de l'historique ou une modification de la transaction (la remise en banque après
@@ -476,6 +478,8 @@ attempt starts by reading the platform again.
 ### Status and stock
 
 The module sets the order refunded once the platform confirmed refunds that cover the payment, and cancelled when the transaction was cancelled before its capture. These statuses have the stock effect the Thelia core gives them: a paid order moving to refunded puts its products back in stock, gestures of goodwill that add up to the total included. An order another payment of which is still held (a double payment) is not set refunded.
+
+Limit: on an order paid twice, a partial refund of one of the two payments is not written to the payment journal of Thelia. It stays visible in the PayZen Back Office.
 
 ### Lock and multiple instances
 
