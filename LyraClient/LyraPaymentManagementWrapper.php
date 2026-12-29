@@ -318,9 +318,10 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
 
                     // A cancelled or lapsed transaction reaches Thelia's journal before the order is
                     // cancelled: the cancellation would otherwise find the authorization still held
-                    // and ask the platform to release it again. Any other moves the order first, as
-                    // the capture after picking expects.
-                    if ($incoming->isUnpaid()) {
+                    // and ask the platform to release it again. A refund too: the order it turns refunded
+                    // would have the journal write the money given back on its own. Any other moves the
+                    // order first, as the capture after picking expects.
+                    if ($incoming->isUnpaid() || $incoming->isCredit()) {
                         $this->reportTransaction($order, $answer);
                         $lastStatus = $this->processOrderStatus($order, $answer, true);
                     } else {
@@ -948,6 +949,12 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
         // The shop may have prepared or sent the order since it was paid, on a payment still running then:
         // the platform taking the money is no reason to bring it back to paid.
         if (OrderStatus::CODE_PAID === $orderStatus->getCode() && $this->staysOnPayment($order)) {
+            return;
+        }
+
+        // Thelia moves the order along with its payment journal: a refund written there may have brought it
+        // to this status already, on another object than this one.
+        if ((int) OrderQuery::create()->filterById($order->getId())->select('StatusId')->findOne() === (int) $orderStatus->getId()) {
             return;
         }
 

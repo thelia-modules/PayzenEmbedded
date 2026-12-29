@@ -1,3 +1,9 @@
+# 3.9.1
+
+- A refund made at PayZen, from the module or from the PayZen back-office, is written to Thelia's payment journal whatever the validation mode, and once: an order authorized first and refunded kept its money as taken there, and offered it to refund again.
+- PayZen notifying the capture of a payment that was still running no longer brings an order being prepared, or sent, back to paid. A second payment of such an order is said in the log, to be refunded.
+- The payment confirmation is sent to the customer once, when the order is paid, and no longer again when a parcel leaves.
+
 # 3.9.0
 
 ## Authorize first, capture from Thelia

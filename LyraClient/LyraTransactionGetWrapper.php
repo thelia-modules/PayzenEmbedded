@@ -93,6 +93,10 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
                 $this->updateTransactionHistory($diverging, $order);
             }
 
+            // The refunds the list brought, a lost notification or one made from the PayZen back-office:
+            // Thelia's journal learns them before the order moves, as from their notification.
+            $this->reportListedRefunds($order);
+
             $ledger = (new TransactionHistoryReader())->ledgerOf($order);
 
             // Only an order moved on its payment is refunded: one that carries no transaction yet was
@@ -107,6 +111,24 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
             );
         } finally {
             $this->releaseOrderLock($lock, $order);
+        }
+    }
+
+    private function reportListedRefunds(Order $order): void
+    {
+        foreach ((new TransactionHistoryReader())->outcomesOf($order) as $transaction) {
+            if (!$transaction->isCredit()) {
+                continue;
+            }
+
+            $this->reportTransaction($order, [
+                'uuid' => $transaction->uuid,
+                'status' => $transaction->status,
+                'detailedStatus' => $transaction->detailedStatus,
+                'operationType' => $transaction->operationType,
+                'amount' => $transaction->amount,
+                'transactionDetails' => ['parentTransactionUuid' => $transaction->parentUuid],
+            ]);
         }
     }
 

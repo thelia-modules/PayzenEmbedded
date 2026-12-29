@@ -16,13 +16,13 @@ declare(strict_types=1);
 namespace PayzenEmbedded\LyraClient;
 
 /**
- * What a transaction the platform reports writes to the payment journal of Thelia, when the module
- * authorizes first and captures later.
+ * What a transaction the platform reports writes to the payment journal of Thelia: a refund whatever
+ * the mode, everything else when the module authorizes first and captures later.
  *
  * The journal holds one authorization per order: the transaction the shop captures or releases.
  * Its capture, cancellation or expiry is written against it, and only those of that transaction:
  * the end of an attempt the shopper gave up on releases nothing. An attempt refused before any
- * authorization is written as a refused authorization. Refunds are left to the refund feature.
+ * authorization is written as a refused authorization.
  *
  * The journal answers a line it already holds with that line, so a notification replayed, or the
  * same transaction read again by a refresh, writes nothing twice.
@@ -36,8 +36,17 @@ final readonly class PaymentJournalPlanner
      */
     public static function for(TransactionOutcome $incoming, ?string $authorization, ?string $errorCode = null, ?string $errorMessage = null): array
     {
-        if ($incoming->isCredit() || '' === $incoming->uuid) {
+        if ('' === $incoming->uuid) {
             return [];
+        }
+
+        if ($incoming->isCredit()) {
+            return match (true) {
+                $incoming->isPaid() => [new JournalStep(JournalMovement::Refund, $incoming->uuid, $incoming->amount)],
+                $incoming->isRunning() => [new JournalStep(JournalMovement::RefundPending, $incoming->uuid, $incoming->amount)],
+                $incoming->isUnpaid() => [new JournalStep(JournalMovement::RefundRefused, $incoming->uuid, $incoming->amount, $errorCode, $errorMessage)],
+                default => [],
+            };
         }
 
         if (null !== $authorization && $authorization !== $incoming->uuid) {

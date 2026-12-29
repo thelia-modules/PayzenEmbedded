@@ -137,6 +137,10 @@ Avec une validation automatique, la commande est toujours payée dès l'autorisa
 de capture dans son journal. Le formulaire de mise à jour ne baisse plus le montant une fois cette capture au journal :
 la différence se rembourse depuis Thelia.
 
+Quel que soit le mode de validation, un remboursement que PayZen notifie, ou qu'un rafraîchissement de l'historique
+retrouve, est écrit dans le journal de paiement : en attente tant que PayZen le traite, en échec s'il le refuse. Celui d'un
+double paiement, que le journal ne connaît pas, n'y est pas écrit.
+
 Un module hôte qui demande la validation par l'évènement de mise à jour hors du back-office (tâche planifiée, route
 à lui) vérifie lui-même le droit « Capture des paiements » : sans administrateur dans la requête `/admin`, le module ne
 peut pas le demander.
@@ -405,6 +409,10 @@ captured and released from Thelia even after the validation mode is changed.
 With automatic validation, the order is still paid on the authorization, and Thelia writes a capture line
 in its journal. The update form no longer lowers the amount once that capture is in the journal: the difference is
 given back from Thelia.
+
+Whatever the validation mode, a refund PayZen notifies, or that a refresh of the history finds, is written to the
+payment journal: pending while PayZen processes it, failed when PayZen refuses it. The refund of a double payment, which
+the journal never knew, is not written there.
 
 A host module asking for the validation through the update event outside the back office (a scheduled task, a route
 of its own) checks the "Order payment capture" right itself: without an administrator in an `/admin` request, the

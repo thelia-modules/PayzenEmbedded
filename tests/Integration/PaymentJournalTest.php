@@ -314,6 +314,87 @@ final class PaymentJournalTest extends ActionIntegrationTestCase
         self::assertTrue(static::$kernel->getContainer()->has(DeferredCapture::class));
     }
 
+    public function testARefundOfACapturedAuthorizationIsGivenBackInTheJournalOnce(): void
+    {
+        $order = $this->authorizedOrder();
+        $this->report($order, ['uuid' => 'tx1', 'status' => 'PAID', 'detailedStatus' => 'CAPTURED', 'amount' => 12000]);
+
+        $this->report($order, $this->refund('r1', 'PAID', 12000));
+        $this->report($order, $this->refund('r1', 'PAID', 12000));
+
+        $totals = $this->totals->forOrder((int) $order->getId());
+        self::assertSame('120.000000', $totals->refunded);
+        self::assertSame('0.000000', $totals->refundable());
+        self::assertCount(1, $this->refundsOf($order));
+        self::assertSame('r1', $this->refundsOf($order)[0]->getPspReference());
+    }
+
+    public function testAPartialRefundOfAPaymentTakenAtOnceIsWrittenToo(): void
+    {
+        $order = $this->orderTakenAtOnce();
+
+        $this->report($order, $this->refund('r1', 'PAID', 4000));
+
+        self::assertSame('80.000000', $this->totals->forOrder((int) $order->getId())->refundable());
+        self::assertSame(OrderStatus::CODE_PAID, $this->statusOf($order), 'The rest is still paid for.');
+    }
+
+    public function testARefundOnItsWayWaitsInTheJournalForThePlatformsAnswer(): void
+    {
+        $order = $this->orderTakenAtOnce();
+
+        $this->report($order, $this->refund('r1', 'RUNNING', 4000));
+        self::assertTrue($this->refundsOf($order)[0]->isPending());
+        self::assertSame('80.000000', $this->totals->forOrder((int) $order->getId())->refundable(), 'What is on its way is not offered twice.');
+
+        $this->report($order, $this->refund('r1', 'UNPAID', 4000));
+        self::assertCount(1, $this->refundsOf($order));
+        self::assertTrue($this->refundsOf($order)[0]->isFailed());
+        self::assertSame('120.000000', $this->totals->forOrder((int) $order->getId())->refundable());
+    }
+
+    /**
+     * The order was paid twice, and the journal holds the first payment only: giving the second back leaves it paid.
+     */
+    public function testTheRefundOfADoublePaymentLeavesTheOrderPaidFor(): void
+    {
+        $order = $this->orderTakenAtOnce();
+
+        $this->report($order, $this->refund('r2', 'PAID', 12000, 'tx2'));
+
+        self::assertCount(0, $this->refundsOf($order));
+        self::assertSame(OrderStatus::CODE_PAID, $this->statusOf($order));
+    }
+
+    private function orderTakenAtOnce(): Order
+    {
+        PayzenEmbedded::setConfigValue('validation_mode', 'NO');
+        $order = $this->factory->order(null, ['postage' => 120, 'paymentModuleCode' => PayzenEmbedded::getModuleCode(), 'statusCode' => OrderStatus::CODE_PAID]);
+        $this->recorder->recordCapture($order, 120, 'tx1', moduleCode: PayzenEmbedded::getModuleCode());
+
+        return $order;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function refund(string $uuid, string $status, int $amount, string $payment = 'tx1'): array
+    {
+        return ['uuid' => $uuid, 'status' => $status, 'operationType' => 'CREDIT', 'amount' => $amount, 'transactionDetails' => ['parentTransactionUuid' => $payment]];
+    }
+
+    /**
+     * @return list<\Thelia\Model\OrderPaymentTransaction>
+     */
+    private function refundsOf(Order $order): array
+    {
+        return array_values(iterator_to_array(OrderPaymentTransactionQuery::create()
+            ->filterByOrderId((int) $order->getId())
+            ->filterByType(PaymentTransactionType::REFUND->value)
+            ->orderById()
+            ->find()));
+    }
+
     private function authorizedOrder(): Order
     {
         $order = $this->order();

@@ -25,4 +25,7 @@ enum JournalMovement
     case Capture;
     case Void;
     case Expiry;
+    case Refund;
+    case RefundPending;
+    case RefundRefused;
 }
