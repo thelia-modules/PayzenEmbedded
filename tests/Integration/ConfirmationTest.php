@@ -83,6 +83,68 @@ final class ConfirmationTest extends PayzenIntegrationTestCase
     }
 
     /**
+     * A payment waiting for its authorization pays the order; the shop prepares and sends it, then the platform
+     * notifies the same payment as taken.
+     */
+    public function testThePaymentTakenOnceTheOrderIsSentLeavesItSent(): void
+    {
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $running = $this->notificationOfAPaymentOf($order, 10000, ['status' => 'RUNNING', 'detailedStatus' => 'WAITING_AUTHORISATION']);
+        $this->wrapper()->processPaymentResponse($running);
+        self::assertTrue($this->reread($order)->isPaid());
+        $this->send($order);
+
+        $taken = $running;
+        $taken['transactions'][0] = ['status' => 'PAID', 'detailedStatus' => 'CAPTURED'] + $running['transactions'][0];
+        $status = $this->wrapper()->processPaymentResponse($taken);
+
+        self::assertSame(LyraPaymentManagementWrapper::PAYMENT_STATUS_PAID, $status);
+        self::assertTrue($this->reread($order)->isSent());
+        self::assertSame(0, $this->logLinesWith('paid again on an order already paid'));
+    }
+
+    /**
+     * The capture the shop asks for itself, once the order is picked: a host module goes on from the paid status.
+     */
+    public function testTheCaptureTheShopAsksForMovesAnOrderBeingPreparedToPaid(): void
+    {
+        self::assertTrue($this->orderCapturedByTheShopFrom(OrderStatus::CODE_PROCESSING)->isPaid());
+    }
+
+    public function testTheCaptureTheShopAsksForLeavesASentOrderSent(): void
+    {
+        self::assertTrue($this->orderCapturedByTheShopFrom(OrderStatus::CODE_SENT)->isSent());
+    }
+
+    private function orderCapturedByTheShopFrom(string $statusCode): Order
+    {
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $running = $this->notificationOfAPaymentOf($order, 10000, ['status' => 'RUNNING', 'detailedStatus' => 'WAITING_AUTHORISATION']);
+        $this->wrapper()->processPaymentResponse($running);
+        $status = \Thelia\Model\OrderStatusQuery::create()->findOneByCode($statusCode) ?? self::fail("No $statusCode status.");
+        $this->dispatcher()->dispatch((new OrderEvent($this->reread($order)))->setStatus($status->getId()), TheliaEvents::ORDER_UPDATE_STATUS);
+
+        (new \PayzenEmbedded\LyraClient\LyraTransactionUpdateWrapper($this->dispatcher()))->processTransactionUpdateResponse([
+            'status' => 'SUCCESS',
+            'answer' => ['status' => 'PAID', 'detailedStatus' => 'CAPTURED'] + $running['transactions'][0],
+        ]);
+
+        return $this->reread($order);
+    }
+
+    public function testASecondPaymentOfASentOrderLeavesItSentAndIsSaidToBeRefunded(): void
+    {
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $this->wrapper()->processPaymentResponse($this->notificationOfAPaymentOf($order, 10000));
+        $this->send($order);
+
+        $this->wrapper()->processPaymentResponse($this->notificationOfAPaymentOf($order, 10000, ['creationDate' => '2026-10-20T10:00:00+00:00']));
+
+        self::assertTrue($this->reread($order)->isSent());
+        self::assertSame(1, $this->logLinesWith('Order ' . $order->getRef(), 'paid again on an order already paid, to refund'));
+    }
+
+    /**
      * The shop cancelled the order, the card was given back, and PayZen confirms a payment all the same: the
      * core keeps its part to be refunded, only for the module that holds it, and the module keeps what it needs to
      * refund it, then answers the platform so that it stops replaying.
@@ -308,6 +370,12 @@ final class ConfirmationTest extends PayzenIntegrationTestCase
         self::assertSame(LyraPaymentManagementWrapper::PAYMENT_STATUS_PAID, $status);
         self::assertSame([], $this->getService(CustomerPaymentMethodService::class)->listFor($guest, $this->module));
         self::assertStringNotContainsString('token-of-a-guest', RecordingTlogDestination::everythingAbout());
+    }
+
+    private function send(Order $order): void
+    {
+        $sent = \Thelia\Model\OrderStatusQuery::getSentStatus();
+        $this->dispatcher()->dispatch((new OrderEvent($this->reread($order)))->setStatus($sent->getId()), TheliaEvents::ORDER_UPDATE_STATUS);
     }
 
     private function wrapper(): LyraPaymentManagementWrapper

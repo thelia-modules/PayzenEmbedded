@@ -147,6 +147,15 @@ class LyraTransactionUpdateWrapper extends LyraPaymentManagementWrapper
     }
 
     /**
+     * The capture the shop asks for itself, after picking, moves an order being prepared to paid: a host
+     * module goes on from there. An order already sent stays sent.
+     */
+    protected function staysOnPayment(Order $order): bool
+    {
+        return parent::staysOnPayment($order) && true !== $this->storedStatusOf($order)?->isProcessing();
+    }
+
+    /**
      * Process a Transaction/Update response and update the order accordingly.
      *
      * @param array $response a CreatePayment response
