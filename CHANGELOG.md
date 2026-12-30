@@ -1,3 +1,7 @@
+# 3.9.3
+
+- The Smarty back office shows the link to the order of a transaction again on the customer page. The order loop reads the orders of the signed-in customer unless told otherwise, and the template now asks for any customer.
+
 # 3.9.1
 
 - A refund made at PayZen, from the module or from the PayZen back-office, is written to Thelia's payment journal whatever the validation mode, and once: an order authorized first and refunded kept its money as taken there, and offered it to refund again.
