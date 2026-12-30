@@ -12,7 +12,7 @@
     {if ! $hide_order_ref}
         <td>
             {if $ORDER_ID}
-                {loop type="order" name="pz-order" id=$ORDER_ID visible="*" backend_context=true}
+                {loop type="order" name="pz-order" id=$ORDER_ID customer="*" visible="*" backend_context=true}
                     <a href="{url path="/admin/order/update/%id" id=$ID}">{$REF}</a>
                 {/loop}
             {else}
