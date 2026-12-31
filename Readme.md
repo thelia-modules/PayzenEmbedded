@@ -181,6 +181,23 @@ La commande passe au statut « remboursée » quand PayZen a confirmé chaque re
 transaction a été annulée, et reste inchangée après un remboursement partiel. Chaque remboursement apparaît dans
 l'historique des transactions, avec un montant négatif.
 
+### Remboursement depuis Thelia
+
+Le module exige Thelia 3.5 : il suit le contrat de remboursement de Thelia. Le dialogue de remboursement du bloc de
+paiement de la fiche commande de Thelia (droit « Remboursement du paiement d'une commande ») rend l'argent par PayZen,
+avec le même appel que le formulaire du module (`Transaction/CancelOrRefund`), le motif et le commentaire du marchand
+étant inscrits sur le remboursement dans le Back Office PayZen. Un paiement que PayZen n'a pas encore remis en banque
+est annulé en totalité : le dialogue de Thelia ne propose alors que le montant total.
+
+Le remboursement est noté dans le journal de paiement de Thelia sous la référence de la transaction de remboursement
+PayZen ; un remboursement que PayZen traite encore est soldé par sa notification. Un remboursement fait depuis le
+back-office PayZen, ou refusé par PayZen, y est noté par la notification, ou par l'actualisation de l'historique si
+la notification s'est perdue, quel que soit le mode de validation. Le
+formulaire de remboursement du module, sur la même fiche, reste un chemin à part : il exige lui aussi le droit de
+remboursement de Thelia, n'est proposé qu'aux administrateurs qui l'ont, et informe le journal dès la réponse de PayZen.
+Annuler une autorisation depuis ce formulaire ne rembourse rien : c'est le droit « Capture des paiements » qui est
+demandé, et le journal note une libération.
+
 ### Évènement de remboursement
 
 Nom de l'évènement : `PayzenEmbedded::TRANSACTION_REFUND_EVENT`
@@ -204,7 +221,7 @@ hors limites ou un refus de la plateforme lève une `TheliaProcessException` ; u
 
 Le module passe la commande en « Remboursée » quand la plateforme a confirmé des remboursements qui couvrent le paiement, et en « Annulée » quand la transaction a été annulée avant sa remise en banque. Ces statuts ont l'effet que le cœur Thelia leur donne sur le stock : une commande payée qui passe en remboursée remet ses produits en stock, y compris quand ce sont des gestes commerciaux qui atteignent le total. Une commande dont un autre paiement est encore encaissé (paiement en double) n'est pas passée en remboursée.
 
-Limite : sur une commande payée deux fois, un remboursement partiel d'un des deux paiements n'est pas écrit au journal de paiement de Thelia. Il reste visible dans le Back Office PayZen.
+Limite : sur une commande payée deux fois, un remboursement partiel d'un des deux paiements n'est écrit au journal de paiement de Thelia que s'il a été demandé depuis Thelia. Fait depuis le formulaire du module ou le Back Office PayZen, il reste visible dans le Back Office PayZen. Le dialogue de Thelia refuse le remboursement qui marquerait la commande remboursée alors que PayZen détient l'autre paiement, il faut donc passer par le formulaire du module sur la fiche commande.
 
 ### Verrou et instances multiples
 
@@ -456,6 +473,20 @@ The order moves to the refunded status once the platform confirmed every refund 
 cancelled status when the transaction was cancelled, and stays as it is after a partial or a pending refund. Each refund shows in the transaction history, with a negative
 amount.
 
+### Refund from Thelia
+
+The module requires Thelia 3.5: it follows Thelia's refund contract. The refund dialog of the payment card of Thelia's
+order page (right "Order payment refund") gives the money back through PayZen, with the same call as the module's form
+(`Transaction/CancelOrRefund`); the merchant's reason and comment are written on the refund in the PayZen back-office.
+A payment PayZen has not remitted yet is cancelled in full: Thelia's dialog then offers the whole amount alone.
+
+The refund is written to Thelia's payment journal under the reference of PayZen's refund transaction; a refund PayZen is
+still processing is settled by its notification. A refund made from the PayZen back-office, or refused by PayZen, is
+written there by the notification, or by the history refresh when the notification was lost, whatever the validation mode. The module's own refund form, on the same page, stays
+a path of its own: it needs Thelia's refund right too, is only offered to the administrators who hold it, and informs the
+journal as soon as PayZen answers. Cancelling an authorization from that form gives nothing back: it needs the "Order
+payment capture" right instead, and the journal records a release.
+
 ### Transaction refund event
 
 Event name: `PayzenEmbedded::TRANSACTION_REFUND_EVENT`
@@ -479,7 +510,7 @@ attempt starts by reading the platform again.
 
 The module sets the order refunded once the platform confirmed refunds that cover the payment, and cancelled when the transaction was cancelled before its capture. These statuses have the stock effect the Thelia core gives them: a paid order moving to refunded puts its products back in stock, gestures of goodwill that add up to the total included. An order another payment of which is still held (a double payment) is not set refunded.
 
-Limit: on an order paid twice, a partial refund of one of the two payments is not written to the payment journal of Thelia. It stays visible in the PayZen Back Office.
+Limit: on an order paid twice, a partial refund of one of the two payments is written to the payment journal of Thelia only when it was asked from Thelia. Made from the module's form or from the PayZen Back Office, it stays visible in the PayZen Back Office. Thelia's dialog refuses the refund that would mark the order refunded while PayZen holds the other payment, so that one goes through the module's form on the order page.
 
 ### Lock and multiple instances
 

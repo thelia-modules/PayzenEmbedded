@@ -13,6 +13,7 @@ namespace PayzenEmbedded\LyraClient;
 use Lyra\Exceptions\LyraException;
 use Propel\Runtime\ActiveQuery\Criteria;
 use Propel\Runtime\Propel;
+use PayzenEmbedded\Event\RefundReportedEvent;
 use PayzenEmbedded\Event\TransactionReportedEvent;
 use PayzenEmbedded\Model\Map\PayzenEmbeddedTransactionHistoryTableMap;
 use PayzenEmbedded\Model\PayzenEmbeddedTransactionHistoryQuery;
@@ -318,12 +319,13 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
 
                     // A cancelled or lapsed transaction reaches Thelia's journal before the order is
                     // cancelled: the cancellation would otherwise find the authorization still held
-                    // and ask the platform to release it again. A refund too: the order it turns refunded
-                    // would have the journal write the money given back on its own. Any other moves the
-                    // order first, as the capture after picking expects.
-                    if ($incoming->isUnpaid() || $incoming->isCredit()) {
+                    // and ask the platform to release it again. Any other moves the order first, as the
+                    // capture after picking expects. A refund has a report of its own, see
+                    // processOrderStatus().
+                    if ($incoming->isUnpaid()) {
                         $this->reportTransaction($order, $answer);
                         $lastStatus = $this->processOrderStatus($order, $answer, true);
+                        $this->reportCancellation($order, $answer);
                     } else {
                         $lastStatus = $this->processOrderStatus($order, $answer, true);
                         $this->reportTransaction($order, $answer);
@@ -385,6 +387,12 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
             }
 
             $this->updateTransactionHistory($answer, $order);
+
+            // Written to Thelia's journal before the order moves: a refund in full sets it refunded,
+            // and the core, which deduces a refund from that status when its journal holds none,
+            // would otherwise write a line of its own beside this one. A notification replayed
+            // reports again, which the journal answers with the line it already holds.
+            $this->reportRefund($order, $answer);
 
             $this->log->addInfo(
                 Translator::getInstance()->trans(
@@ -611,6 +619,39 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
     }
 
     /**
+     * Lets Thelia's payment journal learn a refund the platform made or refused, once the history
+     * holds it; see EventListener\RefundJournalListener. Any other transaction is none of its business.
+     *
+     * @param array<string, mixed> $answer the transaction as the platform describes it
+     */
+    protected function reportRefund(Order $order, array $answer): void
+    {
+        if (!TransactionOutcome::fromAnswer($answer)->isCredit()) {
+            return;
+        }
+
+        $this->dispatcher->dispatch(new RefundReportedEvent($order, $answer), PayzenEmbedded::REFUND_REPORTED_EVENT);
+    }
+
+    /**
+     * Lets Thelia's payment journal settle the refund it asked for and got no answer to, when the platform
+     * cancelled the payment instead of refunding it. Once the order moved: a refund settled first would
+     * have the journal set it refunded, which the cancellation is then refused from.
+     *
+     * @param array<string, mixed> $answer the transaction as the platform describes it
+     */
+    protected function reportCancellation(Order $order, array $answer): void
+    {
+        $transaction = TransactionOutcome::fromAnswer($answer);
+
+        if ($transaction->isCredit() || !$transaction->isCancelled()) {
+            return;
+        }
+
+        $this->dispatcher->dispatch(new TransactionReportedEvent($order, $answer), PayzenEmbedded::PAYMENT_CANCELLED_EVENT);
+    }
+
+    /**
      * Runs $work with the lock of the order held, waited for, and the order read again under it.
      *
      * @template T
@@ -776,14 +817,17 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
      * platform lists under this reference for another shop, another space or another order is left
      * out too, see TransactionProvenance.
      *
+     * @param list<array<string, mixed>> $credits filled with the refunds listed, as the platform answered them
+     *
      * @return array<string, mixed>|null the transaction the order stands on, as the platform answered
      *                                   it, when that is not the state the history holds (nor wrote)
      *
      * @throws LyraException
      * @throws TheliaProcessException when the platform cannot list the order's transactions
      */
-    protected function syncTransactions(Order $order): ?array
+    protected function syncTransactions(Order $order, array &$credits = []): ?array
     {
+        $credits = [];
         $response = $this->post('V4/Order/Get', ['orderId' => $order->getRef()]);
 
         $transactions = $response['answer']['transactions'] ?? null;
@@ -858,6 +902,10 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
             }
 
             $this->updateTransactionHistory($answer, $order);
+
+            if ($outcome->isCredit()) {
+                $credits[] = $answer;
+            }
         }
 
         return $diverging;

@@ -75,7 +75,8 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
             // the order stands on moves it, so that an order refunded on the platform goes to refunded,
             // not through paid (and the host's pickup notice). The list leaves that transaction to the
             // notification path when it changed, see syncTransactions().
-            $diverging = $this->syncTransactions($order);
+            $credits = [];
+            $diverging = $this->syncTransactions($order, $credits);
             $heldBack = null === $diverging ? null : TransactionOutcome::fromAnswer($diverging);
             $rowAtList = null === $heldBack ? null : $this->storedHistoryRow($order, $heldBack);
             $this->refreshOrderLock($lock, $order);
@@ -93,9 +94,11 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
                 $this->updateTransactionHistory($diverging, $order);
             }
 
-            // The refunds the list brought, a lost notification or one made from the PayZen back-office:
-            // Thelia's journal learns them before the order moves, as from their notification.
-            $this->reportListedRefunds($order);
+            // Thelia's journal learns the refunds before the order moves, as from their notification: a
+            // journal that is busy stops the refresh here, and the next one starts again.
+            $this->reportRefunds($order, $credits);
+            // The journal moves the order once everything taken was given back.
+            $order->reload();
 
             $ledger = (new TransactionHistoryReader())->ledgerOf($order);
 
@@ -114,21 +117,34 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
         }
     }
 
-    private function reportListedRefunds(Order $order): void
+    /**
+     * Every refund the history holds, as the platform listed it when it did, with its error codes. The
+     * refunds made come first, then those still running: one asked from Thelia and left without an answer
+     * is found by its amount, and a refusal of the same amount is not its outcome.
+     *
+     * @param list<array<string, mixed>> $listed the refunds as the platform listed them
+     */
+    private function reportRefunds(Order $order, array $listed): void
     {
-        foreach ((new TransactionHistoryReader())->outcomesOf($order) as $transaction) {
-            if (!$transaction->isCredit()) {
-                continue;
-            }
+        $listed = array_column($listed, null, 'uuid');
+        $credits = array_values(array_filter(
+            (new TransactionHistoryReader())->outcomesOf($order),
+            static fn (TransactionOutcome $transaction): bool => $transaction->isCredit()
+        ));
+        $rank = static fn (TransactionOutcome $credit): int => match (true) {
+            $credit->isPaid() => 0,
+            $credit->isUnpaid() => 2,
+            default => 1,
+        };
+        usort($credits, static fn (TransactionOutcome $a, TransactionOutcome $b): int => $rank($a) <=> $rank($b));
 
-            $this->reportTransaction($order, [
-                'uuid' => $transaction->uuid,
-                'status' => $transaction->status,
-                'detailedStatus' => $transaction->detailedStatus,
-                'operationType' => $transaction->operationType,
-                'amount' => $transaction->amount,
-                'transactionDetails' => ['parentTransactionUuid' => $transaction->parentUuid],
-            ]);
+        foreach ($credits as $credit) {
+            $this->reportRefund($order, [
+                'status' => $credit->status,
+                'operationType' => $credit->operationType,
+                'amount' => $credit->amount,
+                'transactionDetails' => ['parentTransactionUuid' => $credit->parentUuid],
+            ] + ($listed[$credit->uuid] ?? []) + ['uuid' => $credit->uuid, 'detailedStatus' => $credit->detailedStatus]);
         }
     }
 
@@ -172,6 +188,7 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
                 if (TransactionOutcome::fromAnswer($response['answer'])->isUnpaid()) {
                     $this->reportTransaction($order, $response['answer']);
                     $paymentStatus = $this->processOrderStatus($order, $response['answer']);
+                    $this->reportCancellation($order, $response['answer']);
                 } else {
                     $paymentStatus = $this->processOrderStatus($order, $response['answer']);
                     $this->reportTransaction($order, $response['answer']);

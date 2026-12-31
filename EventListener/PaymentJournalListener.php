@@ -21,8 +21,6 @@ use PayzenEmbedded\LyraClient\JournalMovement;
 use PayzenEmbedded\LyraClient\JournalStep;
 use PayzenEmbedded\LyraClient\PaymentJournalPlanner;
 use PayzenEmbedded\LyraClient\RefundAmount;
-use PayzenEmbedded\LyraClient\RefundLedger;
-use PayzenEmbedded\LyraClient\TransactionHistoryReader;
 use PayzenEmbedded\LyraClient\TransactionOutcome;
 use PayzenEmbedded\PayzenEmbedded;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
@@ -42,9 +40,7 @@ use Thelia\Model\OrderPaymentTransactionQuery;
  * and captures later, or the journal holds an authorization of the order from such a time; see
  * PaymentJournalPlanner for what is written.
  *
- * A refund is written whatever the mode: the capture Thelia writes for a payment taken at once is given
- * back by it all the same. Only a refund of the payment the journal holds: the one of a double payment,
- * whose capture the journal never knew, leaves the order paid for.
+ * The refunds are not its business, see RefundJournalListener: they are written whatever the mode.
  *
  * Once the platform confirms a capture of less than the authorization, the rest is written as
  * released: the platform takes a single capture per authorization and lets the rest go.
@@ -81,7 +77,7 @@ final readonly class PaymentJournalListener implements EventSubscriberInterface
         // Read on the order and the transaction, see PayzenEmbedded::authorizesFirstFor(): an order
         // authorized first keeps writing its journal once the mode changed, its capture, release or
         // lapse still to come, and a payment taken at once is left to Thelia whatever the mode became.
-        if ($incoming->isCredit() ? !$this->isToWrite($order, $incoming) : !PayzenEmbedded::authorizesFirstFor($order, $incoming)) {
+        if ($incoming->isCredit() || !PayzenEmbedded::authorizesFirstFor($order, $incoming)) {
             return;
         }
 
@@ -113,41 +109,7 @@ final readonly class PaymentJournalListener implements EventSubscriberInterface
             JournalMovement::Capture => $this->capture($order, $amount, $step->uuid),
             JournalMovement::Void => $this->release($order, $step->uuid, fn () => $this->recorder->recordVoid($order, $step->uuid, moduleCode: PayzenEmbedded::getModuleCode())),
             JournalMovement::Expiry => $this->release($order, $step->uuid, fn () => $this->recorder->recordExpiry($order, $step->uuid, moduleCode: PayzenEmbedded::getModuleCode())),
-            JournalMovement::Refund => $this->recorder->recordRefund($order, $amount, $step->uuid, moduleCode: PayzenEmbedded::getModuleCode()),
-            JournalMovement::RefundPending => $this->recorder->recordRefund($order, $amount, $step->uuid, PaymentTransactionState::PENDING, moduleCode: PayzenEmbedded::getModuleCode()),
-            JournalMovement::RefundRefused => $this->recorder->recordRefund($order, $amount, $step->uuid, PaymentTransactionState::FAILED, null, PayzenEmbedded::getModuleCode(), $step->errorCode, $step->errorMessage),
         };
-    }
-
-    /**
-     * Whether the refund gives back money the journal still counts as taken, or is one it already holds.
-     */
-    private function isToWrite(Order $order, TransactionOutcome $refund): bool
-    {
-        $orderId = (int) $order->getId();
-
-        if (null !== OrderPaymentTransactionQuery::create()->findByReference($orderId, PaymentTransactionType::REFUND, $refund->uuid)) {
-            return true;
-        }
-
-        // Paid twice, the order keeps the money of the other payment: the capture in the journal stands for it,
-        // whichever of the two it was written from.
-        if (null !== $refund->parentUuid
-            && RefundLedger::fromTransactions((new TransactionHistoryReader())->outcomesOf($order), $refund->parentUuid)->otherPaymentsLeft > 0) {
-            return false;
-        }
-
-        $captures = OrderPaymentTransactionQuery::create()
-            ->filterByOrderId($orderId)
-            ->filterByType(PaymentTransactionType::CAPTURE->value)
-            ->filterByState(PaymentTransactionState::SUCCEEDED->value);
-
-        // A capture without a reference is the one of an order marked paid by hand: it stands for any payment.
-        if (null !== $refund->parentUuid && $refund->parentUuid !== (string) $order->getTransactionRef()) {
-            $captures->filterByPspReference($refund->parentUuid)->_or()->filterByPspReference(null, Criteria::ISNULL);
-        }
-
-        return $captures->exists() && PaymentAmount::isPositive($this->totalsReader->forOrder($orderId)->refundable());
     }
 
     /**

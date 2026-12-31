@@ -15,9 +15,11 @@ declare(strict_types=1);
 
 namespace PayzenEmbedded\Tests\Integration;
 
+use PayzenEmbedded\Event\RefundReportedEvent;
 use PayzenEmbedded\Event\TransactionReportedEvent;
 use PayzenEmbedded\Event\TransactionUpdateEvent;
 use PayzenEmbedded\EventListener\PaymentJournalListener;
+use PayzenEmbedded\EventListener\RefundJournalListener;
 use PayzenEmbedded\LyraClient\LyraClientWrapper;
 use PayzenEmbedded\LyraClient\TransactionOutcome;
 use PayzenEmbedded\PayzenEmbedded;
@@ -55,6 +57,8 @@ final class PaymentJournalTest extends ActionIntegrationTestCase
 
     private PaymentJournalListener $listener;
 
+    private RefundJournalListener $refundListener;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -67,6 +71,7 @@ final class PaymentJournalTest extends ActionIntegrationTestCase
         $this->recorder = $this->getService(PaymentTransactionRecorder::class);
         $this->totals = $this->getService(PaymentTransactionTotalsReader::class);
         $this->listener = new PaymentJournalListener($this->recorder, $this->totals);
+        $this->refundListener = new RefundJournalListener($this->recorder, $this->totals);
     }
 
     public function testAnAuthorizationPutsTheOrderOnHoldForItsCapture(): void
@@ -409,6 +414,7 @@ final class PaymentJournalTest extends ActionIntegrationTestCase
     private function report(Order $order, array $answer): void
     {
         $this->listener->onTransactionReported(new TransactionReportedEvent($order, $answer));
+        $this->refundListener->onRefundReported(new RefundReportedEvent($order, $answer));
     }
 
     private function order(): Order
