@@ -76,6 +76,24 @@ final class DoublePaymentRefundTest extends RefundIntegrationTestCase
         $this->assertStillPaidFor($order);
     }
 
+    public function testCancellingTheSecondPaymentBeforeItsRemittanceLeavesTheOrderPaid(): void
+    {
+        [$order, , $second] = $this->orderPaidTwice('AUTHORISED');
+        $this->platform->refundAnswer = ['status' => 'SUCCESS', 'answer' => [
+            'uuid' => $second,
+            'status' => 'UNPAID',
+            'detailedStatus' => 'CANCELLED',
+            'operationType' => 'DEBIT',
+            'amount' => 10000,
+            'currency' => 'EUR',
+            'creationDate' => '2026-10-19T10:05:00+00:00',
+        ]];
+
+        self::assertSame(RefundOutcome::Cancelled, $this->platform->refundTransaction($order, 10000));
+
+        $this->assertStillPaidFor($order);
+    }
+
     /**
      * @return array{Order, string, string} the order, and the uuids of its two debits, the one it stands on last
      */

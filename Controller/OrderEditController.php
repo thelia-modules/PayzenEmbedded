@@ -240,7 +240,7 @@ class OrderEditController extends BaseAdminController
             try {
                 $dispatcher->dispatch($event, PayzenEmbedded::TRANSACTION_REFUND_EVENT);
 
-                $this->notify($orderId, OrderEditMessages::REFUND, 'success', $this->refundOutcomeMessage($translator, $event->getOutcome(), $amount, $currencyCode));
+                $this->notify($orderId, OrderEditMessages::REFUND, 'success', $this->refundOutcomeMessage($translator, $event->getOutcome(), $orderId, $amount, $currencyCode));
             } catch (OrderStatusNotUpdatedException $statusFailure) {
                 // The money moved: said as such, with the order to check.
                 $event->setOutcome($statusFailure->outcome);
@@ -318,12 +318,18 @@ class OrderEditController extends BaseAdminController
         OrderEditMessages::add($this->getSession(), $orderId, $form, $type, $message);
     }
 
-    private function refundOutcomeMessage(Translator $translator, ?RefundOutcome $outcome, int $amount, string $currencyCode): string
+    private function refundOutcomeMessage(Translator $translator, ?RefundOutcome $outcome, int $orderId, int $amount, string $currencyCode): string
     {
         $formattedAmount = RefundAmount::format($amount, $currencyCode) . ' ' . $currencyCode;
 
         return match ($outcome) {
-            RefundOutcome::Cancelled => $translator->trans('The transaction was cancelled before its capture, the order is cancelled.', [], PayzenEmbedded::DOMAIN_NAME),
+            RefundOutcome::Cancelled => $translator->trans(
+                (new TransactionHistoryReader())->ledgerOf(OrderQuery::create()->findPk($orderId))->otherPaymentsLeft > 0
+                    ? 'The transaction was cancelled before its capture. The order keeps its status: PayZen holds another payment of it.'
+                    : 'The transaction was cancelled before its capture, the order is cancelled.',
+                [],
+                PayzenEmbedded::DOMAIN_NAME
+            ),
             RefundOutcome::Refunded => $translator->trans('The order was refunded in full.', [], PayzenEmbedded::DOMAIN_NAME),
             RefundOutcome::PartiallyRefunded => $translator->trans('%amount was refunded, the rest can still be refunded.', ['%amount' => $formattedAmount], PayzenEmbedded::DOMAIN_NAME),
             RefundOutcome::Pending => $translator->trans('The refund of %amount was accepted by PayZen and is being processed; the order is left as it is.', ['%amount' => $formattedAmount], PayzenEmbedded::DOMAIN_NAME),

@@ -135,6 +135,7 @@ return array(
     'The order still carries no PayZen transaction: the history was recorded, but the order was not moved. Replay the notification of its payment from the PayZen back-office.' => 'La commande ne porte toujours aucune transaction PayZen : l\'historique a été enregistré, mais la commande n\'a pas bougé. Rejouer la notification de son paiement depuis le Back Office Marchand PayZen.',
     'The transaction history was refreshed.' => 'L\'historique de la transaction a été mis à jour.',
     'The transaction update could not be sent to PayZen, see the logs.' => 'La mise à jour de la transaction n\'a pas pu être transmise à PayZen, voir les journaux.',
+    'The transaction was cancelled before its capture. The order keeps its status: PayZen holds another payment of it.' => 'La transaction a été annulée avant sa remise en banque. La commande garde son statut : PayZen détient un autre paiement de cette commande.',
     'The transaction was cancelled before its capture, the order is cancelled.' => 'La transaction a été annulée avant sa remise en banque, la commande est annulée.',
     'The transaction was not updated: nothing handled the request, or PayZen answered an unexpected status.' => 'La transaction n\'a pas été mise à jour : rien n\'a traité la demande, ou PayZen a répondu un état inattendu.',
     'The transaction was updated.' => 'La transaction a été mise à jour.',

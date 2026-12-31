@@ -329,7 +329,8 @@ class LyraTransactionRefundWrapper extends LyraPaymentManagementWrapper
         });
 
         $newStatus = match ($outcome) {
-            RefundOutcome::Cancelled => OrderStatusQuery::getCancelledStatus(),
+            // Paid twice, the order is still paid for by the payment PayZen keeps.
+            RefundOutcome::Cancelled => 0 === $ledgerAfter->otherPaymentsLeft ? OrderStatusQuery::getCancelledStatus() : null,
             RefundOutcome::Refunded => OrderStatusQuery::getRefundedStatus(),
             RefundOutcome::PartiallyRefunded, RefundOutcome::Pending => null,
         };
