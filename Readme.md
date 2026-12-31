@@ -221,7 +221,7 @@ hors limites ou un refus de la plateforme lève une `TheliaProcessException` ; u
 
 Le module passe la commande en « Remboursée » quand la plateforme a confirmé des remboursements qui couvrent le paiement, et en « Annulée » quand la transaction a été annulée avant sa remise en banque. Ces statuts ont l'effet que le cœur Thelia leur donne sur le stock : une commande payée qui passe en remboursée remet ses produits en stock, y compris quand ce sont des gestes commerciaux qui atteignent le total. Une commande dont un autre paiement est encore encaissé (paiement en double) n'est pas passée en remboursée.
 
-Limite : sur une commande payée deux fois, un remboursement partiel d'un des deux paiements n'est pas écrit au journal de paiement de Thelia. Il reste visible dans le Back Office PayZen.
+Limite : sur une commande payée deux fois, un remboursement partiel d'un des deux paiements n'est écrit au journal de paiement de Thelia que s'il a été demandé depuis Thelia. Fait depuis le formulaire du module ou le Back Office PayZen, il reste visible dans le Back Office PayZen. Le dialogue de Thelia refuse le remboursement qui marquerait la commande remboursée alors que PayZen détient l'autre paiement, il faut donc passer par le formulaire du module sur la fiche commande.
 
 ### Verrou et instances multiples
 
@@ -510,7 +510,7 @@ attempt starts by reading the platform again.
 
 The module sets the order refunded once the platform confirmed refunds that cover the payment, and cancelled when the transaction was cancelled before its capture. These statuses have the stock effect the Thelia core gives them: a paid order moving to refunded puts its products back in stock, gestures of goodwill that add up to the total included. An order another payment of which is still held (a double payment) is not set refunded.
 
-Limit: on an order paid twice, a partial refund of one of the two payments is not written to the payment journal of Thelia. It stays visible in the PayZen Back Office.
+Limit: on an order paid twice, a partial refund of one of the two payments is written to the payment journal of Thelia only when it was asked from Thelia. Made from the module's form or from the PayZen Back Office, it stays visible in the PayZen Back Office. Thelia's dialog refuses the refund that would mark the order refunded while PayZen holds the other payment, so that one goes through the module's form on the order page.
 
 ### Lock and multiple instances
 
