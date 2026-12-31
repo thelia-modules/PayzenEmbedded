@@ -24,6 +24,7 @@ use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Thelia\Core\Event\Order\OrderEvent;
 use Thelia\Core\Event\TheliaEvents;
 use Thelia\Mailer\MailerFactory;
+use Thelia\Model\OrderStatusQuery;
 
 class SendConfirmationEmail implements EventSubscriberInterface
 {
@@ -38,7 +39,8 @@ class SendConfirmationEmail implements EventSubscriberInterface
     public static function getSubscribedEvents(): array
     {
         return array(
-            TheliaEvents::ORDER_UPDATE_STATUS           => array("updateStatus", 128),
+            // After the core (Thelia\Action\Order, 128) has written the new status: isPaid() reads it.
+            TheliaEvents::ORDER_UPDATE_STATUS           => array("updateStatus", 126),
             TheliaEvents::ORDER_SEND_CONFIRMATION_EMAIL => array("sendConfirmationEmail", 129)
         );
     }
@@ -73,7 +75,7 @@ class SendConfirmationEmail implements EventSubscriberInterface
     {
         $order = $event->getOrder();
 
-        if ($order->isPaid() && $order->getPaymentModuleId() === PayzenEmbedded::getModuleId()) {
+        if ($order->isPaid() && !$this->wasAlreadyPaid($event) && $order->getPaymentModuleId() === PayzenEmbedded::getModuleId()) {
             if (PayzenEmbedded::getConfigValue('send_payment_confirmation_message')) {
                 $this->mailer->sendEmailToCustomer(
                     PayzenEmbedded::CONFIRMATION_MESSAGE_NAME,
@@ -93,5 +95,17 @@ class SendConfirmationEmail implements EventSubscriberInterface
                 $dispatcher->dispatch($clonedEvent, TheliaEvents::ORDER_SEND_CONFIRMATION_EMAIL);
             }
         }
+    }
+
+    /**
+     * Whether the order was paid before this change: a parcel leaving or a preparation starting moves an
+     * order between statuses that all stand for a paid one, and the payment was confirmed on the first.
+     */
+    private function wasAlreadyPaid(OrderEvent $event): bool
+    {
+        $previousStatusId = $event->getPreviousStatusId();
+
+        return null !== $previousStatusId
+            && true === OrderStatusQuery::create()->findPk($previousStatusId)?->isPaid(false);
     }
 }

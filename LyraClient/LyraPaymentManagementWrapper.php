@@ -319,9 +319,10 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
 
                     // A cancelled or lapsed transaction reaches Thelia's journal before the order is
                     // cancelled: the cancellation would otherwise find the authorization still held
-                    // and ask the platform to release it again. Any other moves the order first, as
-                    // the capture after picking expects.
-                    if ($incoming->isUnpaid()) {
+                    // and ask the platform to release it again. A refund too: the order it turns refunded
+                    // would have the journal write the money given back on its own. Any other moves the
+                    // order first, as the capture after picking expects.
+                    if ($incoming->isUnpaid() || $incoming->isCredit()) {
                         $this->reportTransaction($order, $answer);
                         $lastStatus = $this->processOrderStatus($order, $answer, true);
                     } else {
@@ -555,6 +556,13 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
         // journal, which holds it for its capture; see OrderMove. Read on the order and the
         // transaction, not on the configuration, which may have changed since the payment.
         $move = OrderMove::for($incoming, PayzenEmbedded::authorizesFirstFor($order, $incoming));
+
+        // Another payment than the one the order was paid with: the order does not move, the money is to give back.
+        if (OrderMove::Paid === $move
+            && !\in_array((string) $order->getTransactionRef(), ['', $incoming->uuid], true)
+            && $this->isStoredOrderPaid($order)) {
+            $this->log->addError(sprintf('Order %s: transaction %s is %s at PayZen, paid again on an order already paid, to refund.', $order->getRef(), $incoming->uuid, $orderStatus));
+        }
 
         // Store the transaction ID
         $event = new OrderEvent($order);
@@ -899,6 +907,25 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
         };
     }
 
+    /** Whether the database holds the order as paid, being prepared or sent, whatever this object remembers. */
+    private function isStoredOrderPaid(Order $order): bool
+    {
+        return true === $this->storedStatusOf($order)?->isPaid(false);
+    }
+
+    protected function storedStatusOf(Order $order): ?OrderStatus
+    {
+        $statusId = OrderQuery::create()->filterById($order->getId())->select('StatusId')->findOne();
+
+        return null === $statusId ? null : OrderStatusQuery::create()->findPk($statusId);
+    }
+
+    /** Whether a payment taken leaves the order in the status it has, being past the payment already. */
+    protected function staysOnPayment(Order $order): bool
+    {
+        return $this->isStoredOrderPaid($order);
+    }
+
     /**
      * Get an order and issue a log message if not found.
      * @param string $orderReference
@@ -948,6 +975,18 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
      */
     protected function setOrderStatus(Order $order, OrderStatus $orderStatus)
     {
+        // The shop may have prepared or sent the order since it was paid, on a payment still running then:
+        // the platform taking the money is no reason to bring it back to paid.
+        if (OrderStatus::CODE_PAID === $orderStatus->getCode() && $this->staysOnPayment($order)) {
+            return;
+        }
+
+        // Thelia moves the order along with its payment journal: a refund written there may have brought it
+        // to this status already, on another object than this one.
+        if ((int) OrderQuery::create()->filterById($order->getId())->select('StatusId')->findOne() === (int) $orderStatus->getId()) {
+            return;
+        }
+
         // Prevent sending several confirmation emails
         if ($order->getStatusId() !== $orderStatus->getId()) {
             // The module names itself as the source: an order paid with several means settles the

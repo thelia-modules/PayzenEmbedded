@@ -16,18 +16,21 @@ declare(strict_types=1);
 namespace PayzenEmbedded\Service;
 
 use Thelia\Domain\SaleUnit\Access\AdminSaleUnitScope;
+use Thelia\Domain\Sales\Service\PortfolioResolver;
 use Thelia\Model\Order;
 use Thelia\Model\OrderQuery;
 
 /**
  * Whether the administrator of the request reaches an order, for the routes the module adds to
  * the order sheet: an administrator restricted to some sale units acts on the orders of those
- * units only, as on the rest of the back office. A Thelia that knows no sale unit restricts nobody.
+ * units only, and a sales representative on the orders of the customers of their portfolio, as on
+ * the rest of the back office. A Thelia that knows no sale unit, or no portfolio, restricts nobody.
  */
 final readonly class OrderReach
 {
     public function __construct(
         private ?AdminSaleUnitScope $adminSaleUnitScope = null,
+        private ?PortfolioResolver $portfolioResolver = null,
     ) {
     }
 
@@ -42,6 +45,10 @@ final readonly class OrderReach
             return null;
         }
 
-        return null === $this->adminSaleUnitScope || $this->adminSaleUnitScope->allows($order->getSaleUnitId()) ? $order : null;
+        if (null !== $this->adminSaleUnitScope && !$this->adminSaleUnitScope->allows($order->getSaleUnitId())) {
+            return null;
+        }
+
+        return null === $this->portfolioResolver || $this->portfolioResolver->reaches((int) $order->getCustomerId()) ? $order : null;
     }
 }

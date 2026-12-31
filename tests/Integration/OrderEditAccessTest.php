@@ -24,6 +24,7 @@ use Thelia\Core\Security\Resource\AdminResources;
 use Thelia\Core\Template\Parser\ParserResolver;
 use Thelia\Domain\Payment\Enum\PaymentTransactionState;
 use Thelia\Domain\Payment\Service\PaymentTransactionRecorder;
+use Thelia\Domain\Sales\Service\PortfolioResolver;
 use Thelia\Model\Admin;
 use Thelia\Model\Order;
 use Thelia\Model\ModuleQuery;
@@ -97,6 +98,27 @@ final class OrderEditAccessTest extends WebIntegrationTestCase
         $this->client->request('POST', '/admin/module/payzen-embedded/'.$route.'/'.$order->getId());
 
         self::assertSame(404, $this->client->getResponse()->getStatusCode(), 'An order of another sale unit is no order of the administrator.');
+    }
+
+    #[DataProvider('routes')]
+    public function testAnOrderOfACustomerOutOfThePortfolioIsOutOfReach(string $route): void
+    {
+        if (!class_exists(PortfolioResolver::class)) {
+            self::markTestSkipped('Sales representative portfolios need Thelia 3.5.');
+        }
+
+        $admin = $this->administrator([
+            AdminResources::MODULE => [AccessManager::UPDATE],
+            AdminResources::ORDER => [AccessManager::VIEW, AccessManager::UPDATE],
+            AdminResources::ORDER_PAYMENT_CAPTURE => [AccessManager::CREATE],
+        ]);
+        // Marked a sales representative, with an empty portfolio: no customer is theirs.
+        $admin->setIsSalesRep(1);
+        $order = $this->factory->order(null, ['paymentModuleCode' => PayzenEmbedded::getModuleCode()]);
+
+        $this->client->request('POST', '/admin/module/payzen-embedded/'.$route.'/'.$order->getId());
+
+        self::assertSame(404, $this->client->getResponse()->getStatusCode(), 'An order of a customer out of the portfolio is no order of the administrator.');
     }
 
     public function testUpdatingATransactionNeedsTheCaptureRight(): void

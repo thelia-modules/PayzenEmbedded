@@ -76,13 +76,15 @@ final class RefundJournalTest extends RefundIntegrationTestCase
         self::assertSame('100.000000', $this->getService(PaymentTransactionTotalsReader::class)->forOrder((int) $order->getId())->refundable(), 'A refused refund gave nothing back.');
     }
 
-    public function testARefundStillRunningWritesNothingYet(): void
+    public function testARefundStillRunningWaitsInTheJournal(): void
     {
         [$order, $debit] = $this->paidOrder();
 
         $this->wrapper()->processPaymentResponse($this->notificationOf($order, $this->credit($order, $debit, 'bbbb0000000000000000000000000004', 2000, 'RUNNING')));
 
-        self::assertSame([], $this->journal($order, PaymentTransactionType::REFUND));
+        $refunds = $this->journal($order, PaymentTransactionType::REFUND);
+        self::assertCount(1, $refunds);
+        self::assertSame(PaymentTransactionState::PENDING->value, $refunds[0]->getState());
     }
 
     public function testANotificationReplayedWritesNoSecondLine(): void

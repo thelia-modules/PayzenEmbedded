@@ -137,6 +137,10 @@ Avec une validation automatique, la commande est toujours payée dès l'autorisa
 de capture dans son journal. Le formulaire de mise à jour ne baisse plus le montant une fois cette capture au journal :
 la différence se rembourse depuis Thelia.
 
+Quel que soit le mode de validation, un remboursement que PayZen notifie, ou qu'un rafraîchissement de l'historique
+retrouve, est écrit dans le journal de paiement : en attente tant que PayZen le traite, en échec s'il le refuse. Celui d'un
+double paiement, que le journal ne connaît pas, n'y est pas écrit.
+
 Un module hôte qui demande la validation par l'évènement de mise à jour hors du back-office (tâche planifiée, route
 à lui) vérifie lui-même le droit « Capture des paiements » : sans administrateur dans la requête `/admin`, le module ne
 peut pas le demander.
@@ -216,6 +220,8 @@ hors limites ou un refus de la plateforme lève une `TheliaProcessException` ; u
 ### Statut et stock
 
 Le module passe la commande en « Remboursée » quand la plateforme a confirmé des remboursements qui couvrent le paiement, et en « Annulée » quand la transaction a été annulée avant sa remise en banque. Ces statuts ont l'effet que le cœur Thelia leur donne sur le stock : une commande payée qui passe en remboursée remet ses produits en stock, y compris quand ce sont des gestes commerciaux qui atteignent le total. Une commande dont un autre paiement est encore encaissé (paiement en double) n'est pas passée en remboursée.
+
+Limite : sur une commande payée deux fois, un remboursement partiel d'un des deux paiements n'est pas écrit au journal de paiement de Thelia. Il reste visible dans le Back Office PayZen.
 
 ### Verrou et instances multiples
 
@@ -423,6 +429,10 @@ With automatic validation, the order is still paid on the authorization, and The
 in its journal. The update form no longer lowers the amount once that capture is in the journal: the difference is
 given back from Thelia.
 
+Whatever the validation mode, a refund PayZen notifies, or that a refresh of the history finds, is written to the
+payment journal: pending while PayZen processes it, failed when PayZen refuses it. The refund of a double payment, which
+the journal never knew, is not written there.
+
 A host module asking for the validation through the update event outside the back office (a scheduled task, a route
 of its own) checks the "Order payment capture" right itself: without an administrator in an `/admin` request, the
 module cannot ask for it.
@@ -499,6 +509,8 @@ attempt starts by reading the platform again.
 ### Status and stock
 
 The module sets the order refunded once the platform confirmed refunds that cover the payment, and cancelled when the transaction was cancelled before its capture. These statuses have the stock effect the Thelia core gives them: a paid order moving to refunded puts its products back in stock, gestures of goodwill that add up to the total included. An order another payment of which is still held (a double payment) is not set refunded.
+
+Limit: on an order paid twice, a partial refund of one of the two payments is not written to the payment journal of Thelia. It stays visible in the PayZen Back Office.
 
 ### Lock and multiple instances
 

@@ -15,19 +15,27 @@ declare(strict_types=1);
 
 namespace PayzenEmbedded\Tests\Integration;
 
+use PayzenEmbedded\EventListener\PaymentJournalListener;
 use PayzenEmbedded\LyraClient\LyraPaymentManagementWrapper;
+use PayzenEmbedded\LyraClient\LyraTransactionGetWrapper;
 use PayzenEmbedded\Model\Map\PayzenEmbeddedTransactionHistoryTableMap;
 use PayzenEmbedded\Model\PayzenEmbeddedTransactionHistoryQuery;
 use PayzenEmbedded\PayzenEmbedded;
 use PayzenEmbedded\Service\StoredMethodRecorder;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\Lock\LockFactory;
+use Symfony\Component\Lock\Store\InMemoryStore;
 use Thelia\Core\Event\Order\OrderEvent;
 use Thelia\Core\Event\TheliaEvents;
 use Thelia\Domain\Payment\CustomerPaymentMethodService;
 use Thelia\Domain\Payment\Enum\OrderPaymentPartState;
+use Thelia\Domain\Payment\Enum\PaymentTransactionType;
+use Thelia\Domain\Payment\Service\PaymentTransactionRecorder;
+use Thelia\Domain\Payment\Service\PaymentTransactionTotalsReader;
 use Thelia\Model\ModuleQuery;
 use Thelia\Model\Order;
 use Thelia\Model\OrderHistoryQuery;
+use Thelia\Model\OrderPaymentTransactionQuery;
 use Thelia\Model\OrderQuery;
 use Thelia\Model\OrderStatus;
 
@@ -37,6 +45,8 @@ use Thelia\Model\OrderStatus;
  */
 final class ConfirmationTest extends PayzenIntegrationTestCase
 {
+    private const REFUND_UUID = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
     /** @var list<array{?string, ?int}> the source and the status of every status change the core was asked for */
     private array $statusChanges = [];
 
@@ -80,6 +90,68 @@ final class ConfirmationTest extends PayzenIntegrationTestCase
             'The paid status is asked for with the module as its source.',
         );
         self::assertSame([], array_filter($this->statusChanges, static fn (array $change): bool => 'PayzenEmbedded' !== $change[0]), 'Every status change the module asks for names it.');
+    }
+
+    /**
+     * A payment waiting for its authorization pays the order; the shop prepares and sends it, then the platform
+     * notifies the same payment as taken.
+     */
+    public function testThePaymentTakenOnceTheOrderIsSentLeavesItSent(): void
+    {
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $running = $this->notificationOfAPaymentOf($order, 10000, ['status' => 'RUNNING', 'detailedStatus' => 'WAITING_AUTHORISATION']);
+        $this->wrapper()->processPaymentResponse($running);
+        self::assertTrue($this->reread($order)->isPaid());
+        $this->send($order);
+
+        $taken = $running;
+        $taken['transactions'][0] = ['status' => 'PAID', 'detailedStatus' => 'CAPTURED'] + $running['transactions'][0];
+        $status = $this->wrapper()->processPaymentResponse($taken);
+
+        self::assertSame(LyraPaymentManagementWrapper::PAYMENT_STATUS_PAID, $status);
+        self::assertTrue($this->reread($order)->isSent());
+        self::assertSame(0, $this->logLinesWith('paid again on an order already paid'));
+    }
+
+    /**
+     * The capture the shop asks for itself, once the order is picked: a host module goes on from the paid status.
+     */
+    public function testTheCaptureTheShopAsksForMovesAnOrderBeingPreparedToPaid(): void
+    {
+        self::assertTrue($this->orderCapturedByTheShopFrom(OrderStatus::CODE_PROCESSING)->isPaid());
+    }
+
+    public function testTheCaptureTheShopAsksForLeavesASentOrderSent(): void
+    {
+        self::assertTrue($this->orderCapturedByTheShopFrom(OrderStatus::CODE_SENT)->isSent());
+    }
+
+    private function orderCapturedByTheShopFrom(string $statusCode): Order
+    {
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $running = $this->notificationOfAPaymentOf($order, 10000, ['status' => 'RUNNING', 'detailedStatus' => 'WAITING_AUTHORISATION']);
+        $this->wrapper()->processPaymentResponse($running);
+        $status = \Thelia\Model\OrderStatusQuery::create()->findOneByCode($statusCode) ?? self::fail("No $statusCode status.");
+        $this->dispatcher()->dispatch((new OrderEvent($this->reread($order)))->setStatus($status->getId()), TheliaEvents::ORDER_UPDATE_STATUS);
+
+        (new \PayzenEmbedded\LyraClient\LyraTransactionUpdateWrapper($this->dispatcher()))->processTransactionUpdateResponse([
+            'status' => 'SUCCESS',
+            'answer' => ['status' => 'PAID', 'detailedStatus' => 'CAPTURED'] + $running['transactions'][0],
+        ]);
+
+        return $this->reread($order);
+    }
+
+    public function testASecondPaymentOfASentOrderLeavesItSentAndIsSaidToBeRefunded(): void
+    {
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $this->wrapper()->processPaymentResponse($this->notificationOfAPaymentOf($order, 10000));
+        $this->send($order);
+
+        $this->wrapper()->processPaymentResponse($this->notificationOfAPaymentOf($order, 10000, ['creationDate' => '2026-10-20T10:00:00+00:00']));
+
+        self::assertTrue($this->reread($order)->isSent());
+        self::assertSame(1, $this->logLinesWith('Order ' . $order->getRef(), 'paid again on an order already paid, to refund'));
     }
 
     /**
@@ -308,6 +380,139 @@ final class ConfirmationTest extends PayzenIntegrationTestCase
         self::assertSame(LyraPaymentManagementWrapper::PAYMENT_STATUS_PAID, $status);
         self::assertSame([], $this->getService(CustomerPaymentMethodService::class)->listFor($guest, $this->module));
         self::assertStringNotContainsString('token-of-a-guest', RecordingTlogDestination::everythingAbout());
+    }
+
+    /**
+     * The whole path of a refund made from the PayZen back-office: its notification settles the order, and the
+     * journal of the order holds that refund, under its own reference, and no other.
+     */
+    public function testARefundThePlatformNotifiesIsTheOnlyOneTheJournalHolds(): void
+    {
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $paid = $this->notificationOfAPaymentOf($order, 10000, ['detailedStatus' => 'CAPTURED']);
+        $refund = $this->notificationOfAPaymentOf($order, 10000, $this->refundOf($paid));
+
+        $this->withThePaymentJournal(function () use ($paid, $refund): void {
+            $this->wrapper()->processPaymentResponse($paid);
+            $this->wrapper()->processPaymentResponse($refund);
+            $this->wrapper()->processPaymentResponse($refund);
+        });
+
+        self::assertTrue($this->reread($order)->isRefunded());
+        self::assertSame([self::REFUND_UUID], $this->refundReferencesOf($order));
+    }
+
+    /** The same refund, its notification lost, found by a refresh of the history of the order. */
+    public function testARefundFoundByARefreshIsTheOnlyOneTheJournalHolds(): void
+    {
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $paid = $this->notificationOfAPaymentOf($order, 10000, ['uuid' => str_repeat('a', 32), 'detailedStatus' => 'CAPTURED']);
+        $refund = $this->notificationOfAPaymentOf($order, 10000, $this->refundOf($paid));
+
+        $this->withThePaymentJournal(function () use ($order, $paid, $refund): void {
+            $this->wrapper()->processPaymentResponse($paid);
+
+            $debit = $paid['transactions'][0];
+            $listed = array_map(static fn (array $transaction): array => $transaction + ['orderDetails' => ['orderId' => $order->getRef()]], [$debit, $refund['transactions'][0]]);
+            $wrapper = new class($this->dispatcher(), $debit, $listed) extends LyraTransactionGetWrapper {
+                public function __construct(EventDispatcherInterface $dispatcher, private array $debit, private array $listed)
+                {
+                    parent::__construct($dispatcher, new LockFactory(new InMemoryStore()));
+                }
+
+                public function forOrder(Order $order, callable $callback): mixed
+                {
+                    return $callback();
+                }
+
+                public function post($target, $array)
+                {
+                    return ['status' => 'SUCCESS', 'answer' => 'V4/Order/Get' === $target ? ['transactions' => $this->listed] : $this->debit];
+                }
+            };
+            $wrapper->getTransaction($this->reread($order));
+        });
+
+        self::assertTrue($this->reread($order)->isRefunded());
+        self::assertSame([self::REFUND_UUID], $this->refundReferencesOf($order));
+    }
+
+    /**
+     * Paid twice, then given back once, whichever payment it is: the shop still holds the price of the order.
+     */
+    public function testTheOrderPaidTwiceIsRefundedOnceBothPaymentsAreGivenBack(): void
+    {
+        $order = $this->orderWorth('100.000000', $this->customer());
+        $first = $this->notificationOfAPaymentOf($order, 10000, ['detailedStatus' => 'CAPTURED']);
+        $second = $this->notificationOfAPaymentOf($order, 10000, ['detailedStatus' => 'CAPTURED', 'creationDate' => '2026-10-20T10:00:00+00:00']);
+
+        $this->withThePaymentJournal(function () use ($order, $first, $second): void {
+            $this->wrapper()->processPaymentResponse($first);
+            $this->wrapper()->processPaymentResponse($second);
+            $this->wrapper()->processPaymentResponse($this->notificationOfAPaymentOf($order, 10000, $this->refundOf($first)));
+
+            self::assertTrue($this->reread($order)->isPaid());
+            self::assertSame([], $this->refundReferencesOf($order));
+
+            $this->wrapper()->processPaymentResponse($this->notificationOfAPaymentOf($order, 10000, ['uuid' => str_repeat('c', 32)] + $this->refundOf($second)));
+        });
+
+        self::assertTrue($this->reread($order)->isRefunded());
+        self::assertSame([str_repeat('c', 32)], $this->refundReferencesOf($order));
+    }
+
+    /** What the module's own subscriber does in a shop, for a payment taken at once. */
+    private function withThePaymentJournal(callable $scenario): void
+    {
+        $this->setModuleConfig('validation_mode', 'NO');
+        $listener = (new PaymentJournalListener(
+            $this->getService(PaymentTransactionRecorder::class),
+            $this->getService(PaymentTransactionTotalsReader::class),
+        ))->onTransactionReported(...);
+        $this->dispatcher()->addListener(PayzenEmbedded::TRANSACTION_REPORTED_EVENT, $listener);
+
+        try {
+            $scenario();
+        } finally {
+            $this->dispatcher()->removeListener(PayzenEmbedded::TRANSACTION_REPORTED_EVENT, $listener);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $paid the notification of the payment given back
+     *
+     * @return array<string, mixed>
+     */
+    private function refundOf(array $paid): array
+    {
+        return [
+            'uuid' => self::REFUND_UUID,
+            'operationType' => 'CREDIT',
+            'detailedStatus' => 'CAPTURED',
+            'transactionDetails' => ['parentTransactionUuid' => $paid['transactions'][0]['uuid']],
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function refundReferencesOf(Order $order): array
+    {
+        $references = [];
+
+        foreach (OrderPaymentTransactionQuery::create()->findJournal((int) $order->getId()) as $line) {
+            if (PaymentTransactionType::REFUND->value === $line->getType()) {
+                $references[] = (string) $line->getPspReference();
+            }
+        }
+
+        return $references;
+    }
+
+    private function send(Order $order): void
+    {
+        $sent = \Thelia\Model\OrderStatusQuery::getSentStatus();
+        $this->dispatcher()->dispatch((new OrderEvent($this->reread($order)))->setStatus($sent->getId()), TheliaEvents::ORDER_UPDATE_STATUS);
     }
 
     private function wrapper(): LyraPaymentManagementWrapper

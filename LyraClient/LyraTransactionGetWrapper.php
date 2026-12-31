@@ -94,21 +94,24 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
                 $this->updateTransactionHistory($diverging, $order);
             }
 
+            // Thelia's journal learns the refunds before the order moves, as from their notification: a
+            // journal that is busy stops the refresh here, and the next one starts again. Those the
+            // platform listed come first, with its error codes, then every one the history holds, a
+            // refund still running included.
+            if ('' !== (string) $order->getTransactionRef()) {
+                $this->reportListedRefunds($order, $credits);
+            }
+
+            $this->reportHistoryRefunds($order);
+            // The journal moves the order once everything taken was given back.
+            $order->reload();
+
             $ledger = (new TransactionHistoryReader())->ledgerOf($order);
 
             // Only an order moved on its payment is refunded: one that carries no transaction yet was
             // never paid in the shop's eyes, and the notification of its payment would undo the status.
-            if ('' !== (string) $order->getTransactionRef()) {
-                // Thelia's journal learns the refunds the platform lists once it holds the capture they
-                // give back, and before the order is set refunded: a journal that is busy stops the
-                // refresh here, and the next one starts again.
-                $this->reportListedRefunds($order, $credits);
-                // The journal moves the order once everything taken was given back.
-                $order->reload();
-
-                if ($ledger->isFullyRefunded()) {
-                    $this->setOrderStatus($order, OrderStatusQuery::getRefundedStatus());
-                }
+            if ('' !== (string) $order->getTransactionRef() && $ledger->isFullyRefunded()) {
+                $this->setOrderStatus($order, OrderStatusQuery::getRefundedStatus());
             }
 
             return GoverningTransaction::outrankingAttempts(
@@ -117,6 +120,24 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
             );
         } finally {
             $this->releaseOrderLock($lock, $order);
+        }
+    }
+
+    private function reportHistoryRefunds(Order $order): void
+    {
+        foreach ((new TransactionHistoryReader())->outcomesOf($order) as $transaction) {
+            if (!$transaction->isCredit()) {
+                continue;
+            }
+
+            $this->reportTransaction($order, [
+                'uuid' => $transaction->uuid,
+                'status' => $transaction->status,
+                'detailedStatus' => $transaction->detailedStatus,
+                'operationType' => $transaction->operationType,
+                'amount' => $transaction->amount,
+                'transactionDetails' => ['parentTransactionUuid' => $transaction->parentUuid],
+            ]);
         }
     }
 
