@@ -28,6 +28,7 @@ use Psr\Log\LoggerInterface;
 use Thelia\Domain\Payment\Enum\PaymentTransactionState;
 use Thelia\Domain\Payment\Enum\RefundReason;
 use Thelia\Domain\Payment\Exception\PaymentRefusedException;
+use Thelia\Domain\Payment\Service\PaymentTransactionTotalsReader;
 use Thelia\Exception\TheliaProcessException;
 use Thelia\Model\Currency;
 use Thelia\Model\Order;
@@ -171,7 +172,7 @@ final class RefundFromTheliaTest extends TestCase
         $logger->expects(self::once())->method('error')->with(self::stringContains('Bad gateway'));
 
         try {
-            (new RefundFromThelia($refund, $logger))->refund($this->order(), 30.0, RefundReason::Other, null);
+            (new RefundFromThelia($refund, $logger, new PaymentTransactionTotalsReader()))->refund($this->order(), 30.0, RefundReason::Other, null);
             self::fail('Nothing was refunded: the merchant must know.');
         } catch (PaymentRefusedException $refusal) {
             self::assertStringNotContainsString('https://', $refusal->getMessage());
@@ -193,7 +194,7 @@ final class RefundFromTheliaTest extends TestCase
 
     private function service(LyraTransactionRefundWrapper $refund): RefundFromThelia
     {
-        return new RefundFromThelia($refund, $this->createMock(LoggerInterface::class));
+        return new RefundFromThelia($refund, $this->createMock(LoggerInterface::class), new PaymentTransactionTotalsReader());
     }
 
     private function order(): Order

@@ -62,19 +62,22 @@ class LyraTransactionRefundWrapper extends LyraPaymentManagementWrapper
      * The same refund, with the transaction the platform created for it (or the one it
      * cancelled): what Thelia's payment journal files the refund under.
      *
+     * @param (\Closure(RefundLedger): void)|null $objection called under the lock, on what the platform holds, once the
+     *                                                       refund is allowed and before it is sent: it throws to stop it
+     *
      * @throws LyraException                   when the platform cannot list the order's transactions
      * @throws TheliaProcessException          when the amount cannot be refunded, or the platform refused
      * @throws RefundOutcomeUnknownException   when the platform did not answer, or its answer could not be recorded
      * @throws OrderStatusNotUpdatedException when the money moved but the order could not follow
      */
-    public function refundRecorded(Order $order, int $amount, ?string $comment = null, ?Admin $admin = null, ?int $expectedRefundedAmount = null): RefundRecord
+    public function refundRecorded(Order $order, int $amount, ?string $comment = null, ?Admin $admin = null, ?int $expectedRefundedAmount = null, ?\Closure $objection = null): RefundRecord
     {
         // On the contract of the sale unit the order was placed on: the platform is asked with its
         // keys, and the refund in doubt is looked up where it was written.
-        return $this->forOrder($order, fn (): RefundRecord => $this->refundOnItsContract($order, $amount, $comment, $admin, $expectedRefundedAmount));
+        return $this->forOrder($order, fn (): RefundRecord => $this->refundOnItsContract($order, $amount, $comment, $admin, $expectedRefundedAmount, $objection));
     }
 
-    private function refundOnItsContract(Order $order, int $amount, ?string $comment, ?Admin $admin, ?int $expectedRefundedAmount): RefundRecord
+    private function refundOnItsContract(Order $order, int $amount, ?string $comment, ?Admin $admin, ?int $expectedRefundedAmount, ?\Closure $objection): RefundRecord
     {
         if (PayzenEmbedded::getModuleId() !== (int) $order->getPaymentModuleId()) {
             throw new TheliaProcessException(
@@ -168,6 +171,10 @@ class LyraTransactionRefundWrapper extends LyraPaymentManagementWrapper
                         PayzenEmbedded::DOMAIN_NAME
                     )
                 );
+            }
+
+            if (null !== $objection) {
+                $objection($ledger);
             }
 
             try {

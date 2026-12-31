@@ -20,13 +20,18 @@ use PayzenEmbedded\LyraClient\LyraTransactionRefundWrapper;
 use PayzenEmbedded\LyraClient\OrderStatusNotUpdatedException;
 use PayzenEmbedded\LyraClient\PlatformRefusalException;
 use PayzenEmbedded\LyraClient\RefundAmount;
+use PayzenEmbedded\LyraClient\RefundLedger;
 use PayzenEmbedded\LyraClient\RefundOutcome;
 use PayzenEmbedded\LyraClient\RefundOutcomeUnknownException;
+use PayzenEmbedded\PayzenEmbedded;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autoconfigure;
+use Thelia\Core\Translation\Translator;
 use Thelia\Domain\Payment\DTO\PaymentOperationResult;
 use Thelia\Domain\Payment\Enum\RefundReason;
 use Thelia\Domain\Payment\Exception\PaymentRefusedException;
+use Thelia\Domain\Payment\Service\PaymentAmount;
+use Thelia\Domain\Payment\Service\PaymentTransactionTotalsReader;
 use Thelia\Exception\TheliaProcessException;
 use Thelia\Model\Order;
 
@@ -44,6 +49,7 @@ final readonly class RefundFromThelia
     public function __construct(
         private LyraTransactionRefundWrapper $refundWrapper,
         private LoggerInterface $logger,
+        private PaymentTransactionTotalsReader $totalsReader,
     ) {
     }
 
@@ -58,7 +64,7 @@ final readonly class RefundFromThelia
         $note = $reason->label().(null !== $comment && '' !== $comment ? ': '.$comment : '');
 
         try {
-            $record = $this->refundWrapper->refundRecorded($order, $minorAmount, $note);
+            $record = $this->refundWrapper->refundRecorded($order, $minorAmount, $note, objection: fn (RefundLedger $ledger) => $this->assertLeavesTheOrderPaidFor($order, $ledger));
         } catch (OrderStatusNotUpdatedException $orderNotMoved) {
             // The platform gave the money back; only the order could not follow.
             return $this->resultOf($orderNotMoved->outcome, (string) $orderNotMoved->transactionUuid);
@@ -80,6 +86,19 @@ final readonly class RefundFromThelia
         }
 
         return $this->resultOf($record->outcome, $record->transactionUuid);
+    }
+
+    /**
+     * The journal holds one payment of an order paid twice. Thelia has its pending line there already: when
+     * nothing is left besides it, the order would go to refunded while PayZen keeps the other payment.
+     *
+     * @throws TheliaProcessException
+     */
+    private function assertLeavesTheOrderPaidFor(Order $order, RefundLedger $ledger): void
+    {
+        if ($ledger->otherPaymentsLeft > 0 && !PaymentAmount::isPositive($this->totalsReader->forOrder((int) $order->getId())->refundable())) {
+            throw new TheliaProcessException(Translator::getInstance()->trans('PayZen took this order twice, and giving this payment back from here would mark it refunded: refund it from the PayZen form of the order, which leaves the order paid.', [], PayzenEmbedded::DOMAIN_NAME));
+        }
     }
 
     private function resultOf(RefundOutcome $outcome, string $transactionUuid): PaymentOperationResult

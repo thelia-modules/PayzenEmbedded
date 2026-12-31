@@ -19,6 +19,9 @@ use PayzenEmbedded\LyraClient\RefundOutcome;
 use PayzenEmbedded\PayzenEmbedded;
 use Symfony\Component\Lock\LockFactory;
 use Thelia\Domain\Payment\Enum\PaymentTransactionType;
+use Thelia\Domain\Payment\Enum\RefundReason;
+use Thelia\Domain\Payment\Exception\PaymentRefusedException;
+use Thelia\Domain\Payment\Service\PaymentRefundService;
 use Thelia\Domain\Payment\Service\PaymentTransactionTotalsReader;
 use Thelia\Model\Order;
 
@@ -29,6 +32,8 @@ use Thelia\Model\Order;
 final class DoublePaymentRefundTest extends RefundIntegrationTestCase
 {
     private const CREDIT = 'ffff0000000000000000000000000001';
+
+    private const OTHER_CREDIT = 'ffff0000000000000000000000000002';
 
     public function testThePaymentGivenBackFromThePayZenBackOfficeLeavesTheOrderPaid(): void
     {
@@ -74,6 +79,38 @@ final class DoublePaymentRefundTest extends RefundIntegrationTestCase
         self::assertSame(RefundOutcome::PartiallyRefunded, $this->platform->refundTransaction($order, 10000));
 
         $this->assertStillPaidFor($order);
+    }
+
+    public function testThePaymentGivenBackFromTheliaIsRefusedBeforeItMarksTheOrderRefunded(): void
+    {
+        [$order, , $second] = $this->orderPaidTwice();
+        $this->platform->refundAnswer = ['status' => 'SUCCESS', 'answer' => $this->credit($order, $second, self::CREDIT, 10000)];
+
+        try {
+            $this->getService(PaymentRefundService::class)->refund($order, 100.0, RefundReason::Other);
+            self::fail('Thelia knows one payment of the two: giving it back would mark the order refunded.');
+        } catch (PaymentRefusedException $refused) {
+            self::assertStringContainsString('twice', $refused->getMessage());
+        }
+
+        self::assertSame([], $this->platform->refundRequests(), 'Nothing was sent.');
+        self::assertTrue($this->reread($order)->isPaid(false));
+        self::assertSame('100.000000', $this->refundable($order));
+    }
+
+    public function testAPartOfThePaymentIsStillGivenBackFromThelia(): void
+    {
+        [$order, , $second] = $this->orderPaidTwice();
+        $this->platform->refundAnswer = ['status' => 'SUCCESS', 'answer' => $this->credit($order, $second, self::OTHER_CREDIT, 3000)];
+
+        self::assertTrue($this->getService(PaymentRefundService::class)->refund($order, 30.0, RefundReason::Other)->isSucceeded());
+
+        self::assertSame('70.000000', $this->refundable($order));
+        self::assertTrue($this->reread($order)->isPaid(false));
+
+        $this->platform->refundAnswer = ['status' => 'SUCCESS', 'answer' => $this->credit($order, $second, self::CREDIT, 7000)];
+        $this->expectException(PaymentRefusedException::class);
+        $this->getService(PaymentRefundService::class)->refund($order, 70.0, RefundReason::Other);
     }
 
     public function testCancellingTheSecondPaymentBeforeItsRemittanceLeavesTheOrderPaid(): void

@@ -27,6 +27,7 @@ use Thelia\Domain\Payment\CustomerPaymentMethodService;
 use Thelia\Domain\Payment\Enum\PaymentTransactionState;
 use Thelia\Domain\Payment\Enum\PaymentTransactionType;
 use Thelia\Domain\Payment\Service\PaymentTransactionRecorder;
+use Thelia\Domain\Payment\Service\PaymentTransactionTotalsReader;
 use Thelia\Model\Map\OrderPaymentTransactionTableMap;
 use Thelia\Model\Map\OrderTableMap;
 use Thelia\Model\Order;
@@ -51,7 +52,7 @@ abstract class RefundIntegrationTestCase extends PayzenIntegrationTestCase
         $this->setModuleConfig('mode', 'TEST');
         $this->platform = new RecordingRefundClient($this->dispatcher(), $this->getService(LockFactory::class), null);
         // The module reaches the service by its container: the one that talks to the scripted platform.
-        static::getContainer()->set(RefundFromThelia::class, new RefundFromThelia($this->platform, new NullLogger()));
+        static::getContainer()->set(RefundFromThelia::class, new RefundFromThelia($this->platform, new NullLogger(), $this->getService(PaymentTransactionTotalsReader::class)));
     }
 
     protected function dispatcher(): EventDispatcherInterface
