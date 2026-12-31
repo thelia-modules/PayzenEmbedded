@@ -95,14 +95,8 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
             }
 
             // Thelia's journal learns the refunds before the order moves, as from their notification: a
-            // journal that is busy stops the refresh here, and the next one starts again. Those the
-            // platform listed come first, with its error codes, then every one the history holds, a
-            // refund still running included.
-            if ('' !== (string) $order->getTransactionRef()) {
-                $this->reportListedRefunds($order, $credits);
-            }
-
-            $this->reportHistoryRefunds($order);
+            // journal that is busy stops the refresh here, and the next one starts again.
+            $this->reportRefunds($order, $credits);
             // The journal moves the order once everything taken was given back.
             $order->reload();
 
@@ -123,53 +117,34 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
         }
     }
 
-    private function reportHistoryRefunds(Order $order): void
-    {
-        foreach ((new TransactionHistoryReader())->outcomesOf($order) as $transaction) {
-            if (!$transaction->isCredit()) {
-                continue;
-            }
-
-            $this->reportTransaction($order, [
-                'uuid' => $transaction->uuid,
-                'status' => $transaction->status,
-                'detailedStatus' => $transaction->detailedStatus,
-                'operationType' => $transaction->operationType,
-                'amount' => $transaction->amount,
-                'transactionDetails' => ['parentTransactionUuid' => $transaction->parentUuid],
-            ]);
-        }
-    }
-
     /**
-     * Only the refunds of the payment the order stands on: those of another payment of the order give
-     * back nothing the journal holds. The refunds made come first: one asked from Thelia and left
-     * without an answer is found by its amount, and a refusal of the same amount is not its outcome.
+     * Every refund the history holds, as the platform listed it when it did, with its error codes. The
+     * refunds made come first, then those still running: one asked from Thelia and left without an answer
+     * is found by its amount, and a refusal of the same amount is not its outcome.
      *
-     * @param list<array<string, mixed>> $credits the refunds as the platform listed them
+     * @param list<array<string, mixed>> $listed the refunds as the platform listed them
      */
-    private function reportListedRefunds(Order $order, array $credits): void
+    private function reportRefunds(Order $order, array $listed): void
     {
-        $refused = [];
+        $listed = array_column($listed, null, 'uuid');
+        $credits = array_values(array_filter(
+            (new TransactionHistoryReader())->outcomesOf($order),
+            static fn (TransactionOutcome $transaction): bool => $transaction->isCredit()
+        ));
+        $rank = static fn (TransactionOutcome $credit): int => match (true) {
+            $credit->isPaid() => 0,
+            $credit->isUnpaid() => 2,
+            default => 1,
+        };
+        usort($credits, static fn (TransactionOutcome $a, TransactionOutcome $b): int => $rank($a) <=> $rank($b));
 
         foreach ($credits as $credit) {
-            $outcome = TransactionOutcome::fromAnswer($credit);
-
-            if (null !== $outcome->parentUuid && $outcome->parentUuid !== (string) $order->getTransactionRef()) {
-                continue;
-            }
-
-            if ($outcome->isUnpaid()) {
-                $refused[] = $credit;
-
-                continue;
-            }
-
-            $this->reportRefund($order, $credit);
-        }
-
-        foreach ($refused as $credit) {
-            $this->reportRefund($order, $credit);
+            $this->reportRefund($order, [
+                'status' => $credit->status,
+                'operationType' => $credit->operationType,
+                'amount' => $credit->amount,
+                'transactionDetails' => ['parentTransactionUuid' => $credit->parentUuid],
+            ] + ($listed[$credit->uuid] ?? []) + ['uuid' => $credit->uuid, 'detailedStatus' => $credit->detailedStatus]);
         }
     }
 

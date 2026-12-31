@@ -21,22 +21,24 @@ use PayzenEmbedded\LyraClient\RefundLedger;
 use PayzenEmbedded\LyraClient\TransactionHistoryReader;
 use PayzenEmbedded\LyraClient\TransactionOutcome;
 use PayzenEmbedded\PayzenEmbedded;
+use Propel\Runtime\ActiveQuery\Criteria;
 use Symfony\Component\EventDispatcher\EventSubscriberInterface;
 use Thelia\Domain\Payment\Enum\PaymentTransactionState;
 use Thelia\Domain\Payment\Enum\PaymentTransactionType;
 use Thelia\Domain\Payment\Exception\PaymentException;
 use Thelia\Domain\Payment\Exception\PaymentJournalBusyException;
+use Thelia\Domain\Payment\Service\PaymentAmount;
 use Thelia\Domain\Payment\Service\PaymentTransactionRecorder;
+use Thelia\Domain\Payment\Service\PaymentTransactionTotalsReader;
 use Thelia\Log\Tlog;
 use Thelia\Model\Order;
 use Thelia\Model\OrderPaymentTransactionQuery;
 
 /**
- * Writes to Thelia's payment journal the refunds the platform made or refused, under the uuid of
- * the refund transaction: a refund Thelia asked and wrote pending is settled by it, one made from
- * the PayZen back-office is written, and the same one reported again writes nothing twice. A refund
- * the platform is still processing is left to PaymentJournalListener, which writes it pending, and its
- * notification settles it. The refund of a double payment, which Thelia did not ask, is not written.
+ * Writes to Thelia's payment journal the refunds the platform reports, whatever the validation mode,
+ * under the uuid of the refund transaction. The only writer of them: a refund Thelia asked and wrote
+ * pending takes that uuid and its outcome, one made from the PayZen back-office is written, pending as
+ * long as the platform processes it, and the same one reported again writes nothing twice.
  *
  * A journal another worker holds past the wait fails the notification, which the platform replays.
  * Any other refusal of the journal is logged and leaves the notification answered: replaying it
@@ -44,8 +46,10 @@ use Thelia\Model\OrderPaymentTransactionQuery;
  */
 final readonly class RefundJournalListener implements EventSubscriberInterface
 {
-    public function __construct(private PaymentTransactionRecorder $recorder)
-    {
+    public function __construct(
+        private PaymentTransactionRecorder $recorder,
+        private PaymentTransactionTotalsReader $totalsReader,
+    ) {
     }
 
     public static function getSubscribedEvents(): array
@@ -65,34 +69,10 @@ final readonly class RefundJournalListener implements EventSubscriberInterface
             return;
         }
 
-        $amount = RefundAmount::format($refund->amount, (string) $order->getCurrency()->getCode());
-
-        if ($this->givesBackADoublePayment($order, $refund, $amount)) {
-            return;
-        }
-
         try {
-            match ($refund->status) {
-                TransactionOutcome::STATUS_PAID => $this->recorder->recordRefund(
-                    $order,
-                    $amount,
-                    $refund->uuid,
-                    PaymentTransactionState::SUCCEEDED,
-                    OrderPaymentTransactionQuery::create()->findLatestSucceededCapture((int) $order->getId()),
-                    PayzenEmbedded::getModuleCode(),
-                ),
-                TransactionOutcome::STATUS_UNPAID => $this->recorder->recordRefund(
-                    $order,
-                    $amount,
-                    $refund->uuid,
-                    PaymentTransactionState::FAILED,
-                    null,
-                    PayzenEmbedded::getModuleCode(),
-                    self::stringOrNull($answer['detailedErrorCode'] ?? $answer['errorCode'] ?? null),
-                    self::stringOrNull($answer['detailedErrorMessage'] ?? $answer['errorMessage'] ?? null),
-                ),
-                default => null,
-            };
+            // Decided and written under one lock: the answer of the platform to Thelia and its notification
+            // may bring the same refund at the same time.
+            $this->recorder->withOrderLock($order, fn () => $this->write($order, $refund, $answer));
         } catch (PaymentJournalBusyException $busy) {
             throw $busy;
         } catch (PaymentException $refusal) {
@@ -101,21 +81,104 @@ final readonly class RefundJournalListener implements EventSubscriberInterface
     }
 
     /**
-     * Paid twice, the order keeps the money of the other payment: the capture in the journal stands for it,
-     * whichever of the two it was written from. A refund the journal holds, or waits for because Thelia
-     * asked for it, is written all the same.
+     * @param array<string, mixed> $answer
      */
-    private function givesBackADoublePayment(Order $order, TransactionOutcome $refund, string $amount): bool
+    private function write(Order $order, TransactionOutcome $refund, array $answer): void
     {
         $orderId = (int) $order->getId();
+        $amount = RefundAmount::format($refund->amount, (string) $order->getCurrency()->getCode());
 
-        if (null === $refund->parentUuid
-            || null !== OrderPaymentTransactionQuery::create()->findByReference($orderId, PaymentTransactionType::REFUND, $refund->uuid)
-            || \count(OrderPaymentTransactionQuery::create()->findPendingWithoutReference($orderId, PaymentTransactionType::REFUND, $amount)) > 0) {
+        if (null === OrderPaymentTransactionQuery::create()->findByReference($orderId, PaymentTransactionType::REFUND, $refund->uuid)) {
+            $asked = OrderPaymentTransactionQuery::create()->findPendingWithoutReference($orderId, PaymentTransactionType::REFUND, $amount);
+
+            if ($refund->isRunning() && \count($asked) > 0) {
+                // Thelia asked for it and waits for its answer: the recorder gives an outcome to such a line,
+                // and would write a second one for a refund still running. Two lines cannot be told apart:
+                // both already hold their amount.
+                if (1 === \count($asked)) {
+                    $this->recorder->attachReference($asked->getFirst(), $refund->uuid);
+                }
+
+                return;
+            }
+
+            if (0 === \count($asked) && !$this->givesBackWhatTheJournalHolds($order, $refund)) {
+                return;
+            }
+        }
+
+        match ($refund->status) {
+            TransactionOutcome::STATUS_PAID => $this->recorder->recordRefund(
+                $order,
+                $amount,
+                $refund->uuid,
+                PaymentTransactionState::SUCCEEDED,
+                OrderPaymentTransactionQuery::create()->findLatestSucceededCapture($orderId),
+                PayzenEmbedded::getModuleCode(),
+            ),
+            TransactionOutcome::STATUS_RUNNING => $this->recorder->recordRefund(
+                $order,
+                $amount,
+                $refund->uuid,
+                PaymentTransactionState::PENDING,
+                OrderPaymentTransactionQuery::create()->findLatestSucceededCapture($orderId),
+                PayzenEmbedded::getModuleCode(),
+            ),
+            TransactionOutcome::STATUS_UNPAID => $this->recorder->recordRefund(
+                $order,
+                $amount,
+                $refund->uuid,
+                PaymentTransactionState::FAILED,
+                null,
+                PayzenEmbedded::getModuleCode(),
+                self::stringOrNull($answer['detailedErrorCode'] ?? $answer['errorCode'] ?? null),
+                self::stringOrNull($answer['detailedErrorMessage'] ?? $answer['errorMessage'] ?? null),
+            ),
+            default => null,
+        };
+    }
+
+    /**
+     * Whether the refund, one the journal does not know, gives back money the journal still counts as taken.
+     */
+    private function givesBackWhatTheJournalHolds(Order $order, TransactionOutcome $refund): bool
+    {
+        $orderId = (int) $order->getId();
+        $transactions = (new TransactionHistoryReader())->outcomesOf($order);
+        // The answer to a refund may not repeat the payment it gives back: the history knows it.
+        $payment = $refund->parentUuid ?? self::paymentInHistory($transactions, $refund->uuid);
+
+        // Paid twice, the order keeps the money of the other payment: the capture in the journal stands for it,
+        // whichever of the two it was written from.
+        if (null !== $payment && RefundLedger::fromTransactions($transactions, $payment)->otherPaymentsLeft > 0) {
             return false;
         }
 
-        return RefundLedger::fromTransactions((new TransactionHistoryReader())->outcomesOf($order), $refund->parentUuid)->otherPaymentsLeft > 0;
+        $captures = OrderPaymentTransactionQuery::create()
+            ->filterByOrderId($orderId)
+            ->filterByType(PaymentTransactionType::CAPTURE->value)
+            ->filterByState(PaymentTransactionState::SUCCEEDED->value);
+
+        // A capture without a reference is the one of an order marked paid by hand: it stands for any payment.
+        if (null !== $payment && $payment !== (string) $order->getTransactionRef()) {
+            $captures->filterByPspReference($payment)->_or()->filterByPspReference(null, Criteria::ISNULL);
+        }
+
+        return $captures->exists() && PaymentAmount::isPositive($this->totalsReader->forOrder($orderId)->refundable());
+    }
+
+    /**
+     * @param list<TransactionOutcome> $transactions
+     */
+    private static function paymentInHistory(array $transactions, string $refundUuid): ?string
+    {
+        foreach ($transactions as $transaction) {
+            if ($transaction->uuid === $refundUuid) {
+                return $transaction->parentUuid;
+            }
+        }
+
+        return null;
     }
 
     private static function stringOrNull(mixed $value): ?string

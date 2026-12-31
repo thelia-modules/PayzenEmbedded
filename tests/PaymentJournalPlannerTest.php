@@ -95,19 +95,13 @@ final class PaymentJournalPlannerTest extends TestCase
         self::assertSame('Do not honor', $steps[0]->errorMessage);
     }
 
-    public function testARefundIsWrittenAsFarAsThePlatformWentWithIt(): void
+    public function testARefundIsLeftToItsOwnListener(): void
     {
-        foreach (['PAID' => JournalMovement::Refund, 'RUNNING' => JournalMovement::RefundPending, 'UNPAID' => JournalMovement::RefundRefused] as $status => $movement) {
+        foreach (['PAID', 'RUNNING', 'UNPAID'] as $status) {
             $credit = TransactionOutcome::fromAnswer(['uuid' => 'r1', 'status' => $status, 'amount' => 300, 'operationType' => 'CREDIT']);
 
-            foreach (['t1', null] as $authorization) {
-                $steps = PaymentJournalPlanner::for($credit, $authorization);
-
-                self::assertCount(1, $steps);
-                self::assertSame($movement, $steps[0]->movement);
-                self::assertSame('r1', $steps[0]->uuid);
-                self::assertSame(300, $steps[0]->amount);
-            }
+            self::assertSame([], PaymentJournalPlanner::for($credit, 't1'));
+            self::assertSame([], PaymentJournalPlanner::for($credit, null));
         }
     }
 
