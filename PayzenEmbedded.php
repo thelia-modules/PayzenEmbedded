@@ -84,6 +84,10 @@ class PayzenEmbedded extends AbstractPaymentModule implements BalanceChargingPay
 
     /** The refund reported event identifier, see Event\RefundReportedEvent */
     const REFUND_REPORTED_EVENT = "payzenembedded.refund_reported_event";
+
+    /** A payment the platform cancelled was recorded and the order moved on it, see Event\TransactionReportedEvent */
+    const PAYMENT_CANCELLED_EVENT = "payzenembedded.payment_cancelled_event";
+
     /** A transaction the platform reported was recorded, see Event\TransactionReportedEvent */
     const TRANSACTION_REPORTED_EVENT = "payzenembedded.transaction_reported_event";
 

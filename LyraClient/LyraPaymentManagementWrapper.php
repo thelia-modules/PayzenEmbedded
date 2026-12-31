@@ -325,6 +325,7 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
                     if ($incoming->isUnpaid()) {
                         $this->reportTransaction($order, $answer);
                         $lastStatus = $this->processOrderStatus($order, $answer, true);
+                        $this->reportCancellation($order, $answer);
                     } else {
                         $lastStatus = $this->processOrderStatus($order, $answer, true);
                         $this->reportTransaction($order, $answer);
@@ -630,6 +631,24 @@ class LyraPaymentManagementWrapper extends LyraClientWrapper
         }
 
         $this->dispatcher->dispatch(new RefundReportedEvent($order, $answer), PayzenEmbedded::REFUND_REPORTED_EVENT);
+    }
+
+    /**
+     * Lets Thelia's payment journal settle the refund it asked for and got no answer to, when the platform
+     * cancelled the payment instead of refunding it. Once the order moved: a refund settled first would
+     * have the journal set it refunded, which the cancellation is then refused from.
+     *
+     * @param array<string, mixed> $answer the transaction as the platform describes it
+     */
+    protected function reportCancellation(Order $order, array $answer): void
+    {
+        $transaction = TransactionOutcome::fromAnswer($answer);
+
+        if ($transaction->isCredit() || !$transaction->isCancelled()) {
+            return;
+        }
+
+        $this->dispatcher->dispatch(new TransactionReportedEvent($order, $answer), PayzenEmbedded::PAYMENT_CANCELLED_EVENT);
     }
 
     /**

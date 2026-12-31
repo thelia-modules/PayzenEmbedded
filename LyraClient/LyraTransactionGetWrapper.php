@@ -188,6 +188,7 @@ class LyraTransactionGetWrapper extends LyraPaymentManagementWrapper
                 if (TransactionOutcome::fromAnswer($response['answer'])->isUnpaid()) {
                     $this->reportTransaction($order, $response['answer']);
                     $paymentStatus = $this->processOrderStatus($order, $response['answer']);
+                    $this->reportCancellation($order, $response['answer']);
                 } else {
                     $paymentStatus = $this->processOrderStatus($order, $response['answer']);
                     $this->reportTransaction($order, $response['answer']);

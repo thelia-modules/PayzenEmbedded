@@ -123,6 +123,31 @@ final class RefundArrivalOrderTest extends RefundIntegrationTestCase
         self::assertTrue($this->reread($order)->isRefunded());
     }
 
+    public function testANotificationThatOvertakesTheAnswerLeavesOneLine(): void
+    {
+        foreach ([3000 => '70.000000', 10000 => '0.000000'] as $amount => $left) {
+            foreach (['PAID', 'RUNNING'] as $notified) {
+                foreach (['PAID', 'RUNNING'] as $answered) {
+                    $case = \sprintf('%d notified %s, answered %s', $amount, $notified, $answered);
+                    [$order, $debit] = $this->paidOrder();
+                    $uuid = bin2hex(random_bytes(16));
+                    $credit = $this->credit($order, $debit, $uuid, $amount);
+                    $this->platform->meanwhile = fn () => $this->notify($order, ['status' => $notified] + $credit);
+
+                    $this->askThelia($order, $amount / 100, ['status' => $answered] + $credit);
+                    $this->platform->meanwhile = null;
+
+                    $refunds = $this->journal($order, PaymentTransactionType::REFUND);
+                    self::assertCount(1, $refunds, $case);
+                    self::assertSame($uuid, $refunds[0]->getPspReference(), $case);
+                    self::assertSame($left, $this->refundable($order), $case);
+                    self::assertSame('RUNNING' === $notified && 'RUNNING' === $answered, $refunds[0]->isPending(), $case);
+                    self::assertSame(10000 === $amount && !$refunds[0]->isPending(), $this->reread($order)->isRefunded(), $case);
+                }
+            }
+        }
+    }
+
     /**
      * @return iterable<string, array{list<string>}>
      */

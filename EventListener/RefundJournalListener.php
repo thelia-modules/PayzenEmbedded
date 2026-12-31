@@ -16,6 +16,7 @@ declare(strict_types=1);
 namespace PayzenEmbedded\EventListener;
 
 use PayzenEmbedded\Event\RefundReportedEvent;
+use PayzenEmbedded\Event\TransactionReportedEvent;
 use PayzenEmbedded\LyraClient\RefundAmount;
 use PayzenEmbedded\LyraClient\RefundLedger;
 use PayzenEmbedded\LyraClient\TransactionHistoryReader;
@@ -56,6 +57,7 @@ final readonly class RefundJournalListener implements EventSubscriberInterface
     {
         return [
             PayzenEmbedded::REFUND_REPORTED_EVENT => ['onRefundReported', 128],
+            PayzenEmbedded::PAYMENT_CANCELLED_EVENT => ['onPaymentCancelled', 128],
         ];
     }
 
@@ -69,10 +71,40 @@ final readonly class RefundJournalListener implements EventSubscriberInterface
             return;
         }
 
+        // Decided and written under one lock: the answer of the platform to Thelia and its notification
+        // may bring the same refund at the same time.
+        $this->underTheJournalLock($order, $refund, fn () => $this->write($order, $refund, $answer));
+    }
+
+    /**
+     * A payment not remitted yet is given back by its cancellation: the platform creates no refund, and the
+     * line Thelia wrote is filed under the uuid of the payment, as when the platform answers.
+     */
+    public function onPaymentCancelled(TransactionReportedEvent $event): void
+    {
+        $order = $event->getOrder();
+        $payment = TransactionOutcome::fromAnswer($event->getAnswer());
+
+        if ('' === $payment->uuid || $payment->uuid !== (string) $order->getTransactionRef()) {
+            return;
+        }
+
+        $this->underTheJournalLock($order, $payment, function () use ($order, $payment): void {
+            $amount = RefundAmount::format($payment->amount, (string) $order->getCurrency()->getCode());
+            $asked = OrderPaymentTransactionQuery::create()->findPendingWithoutReference((int) $order->getId(), PaymentTransactionType::REFUND, $amount);
+
+            // Only a line whose call got no answer, which the core notes on it: one still being answered is
+            // settled by the answer, once the module set the order cancelled.
+            if (1 === \count($asked) && null !== $asked->getFirst()->getErrorCode()) {
+                $this->recorder->settle($asked->getFirst(), PaymentTransactionState::SUCCEEDED, $payment->uuid, moduleCode: PayzenEmbedded::getModuleCode());
+            }
+        });
+    }
+
+    private function underTheJournalLock(Order $order, TransactionOutcome $refund, callable $work): void
+    {
         try {
-            // Decided and written under one lock: the answer of the platform to Thelia and its notification
-            // may bring the same refund at the same time.
-            $this->recorder->withOrderLock($order, fn () => $this->write($order, $refund, $answer));
+            $this->recorder->withOrderLock($order, $work);
         } catch (PaymentJournalBusyException $busy) {
             throw $busy;
         } catch (PaymentException $refusal) {

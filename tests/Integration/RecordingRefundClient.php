@@ -33,6 +33,9 @@ final class RecordingRefundClient extends LyraTransactionRefundWrapper
     /** @var array<string, mixed>|\Throwable|null what Transaction/CancelOrRefund answers */
     public array|\Throwable|null $refundAnswer = null;
 
+    /** @var \Closure(): void|null what happens in the shop while the platform works on Transaction/CancelOrRefund */
+    public ?\Closure $meanwhile = null;
+
     /** @var \Throwable|null what Order/Get fails with, before anything is sent */
     public ?\Throwable $listFailure = null;
 
@@ -49,6 +52,10 @@ final class RecordingRefundClient extends LyraTransactionRefundWrapper
         }
 
         if ('V4/Transaction/CancelOrRefund' === $target) {
+            if (null !== $this->meanwhile) {
+                ($this->meanwhile)();
+            }
+
             if ($this->refundAnswer instanceof \Throwable) {
                 throw $this->refundAnswer;
             }
